@@ -6,9 +6,11 @@ import {
 import { SkipThrottle } from '@nestjs/throttler';
 import { sql } from 'drizzle-orm';
 import type { HealthResponse } from '../common/contracts.js';
+import { Public } from '../common/decorators/public.decorator.js';
 import type { Database } from '../db/client.js';
 import { InjectDb } from '../db/database.module.js';
 
+@Public()
 @SkipThrottle()
 @Controller('health')
 export class HealthController {

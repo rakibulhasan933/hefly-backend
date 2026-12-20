@@ -150,3 +150,89 @@ export const publicSettingsSchema = z.object({
   turnstileEnabled: z.boolean(),
 });
 export type PublicSettingsDto = z.infer<typeof publicSettingsSchema>;
+
+export const productCardSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  slug: z.string(),
+  basePrice: z.number().int().nonnegative(),
+  compareAtPrice: z.number().int().positive().nullable(),
+  discountPercent: z.number().int().min(0).max(100),
+  primaryImageUrl: z.string().nullable(),
+  primaryImageAlt: z.string(),
+  isNewArrival: z.boolean(),
+  isBestSeller: z.boolean(),
+  isHotDeal: z.boolean(),
+  hotDealEndsAt: z.string().nullable(),
+  inStock: z.boolean(),
+});
+export type ProductCardDto = z.infer<typeof productCardSchema>;
+
+export const categoryPublicSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  slug: z.string(),
+  imageUrl: z.string().nullable(),
+  sortOrder: z.number().int(),
+  parentId: z.string().uuid().nullable(),
+});
+export type CategoryPublicDto = z.infer<typeof categoryPublicSchema>;
+
+export const paginatedProductsResponseSchema = z.object({
+  items: z.array(productCardSchema),
+  meta: z.object({
+    page: z.number().int().min(1),
+    limit: z.number().int().min(1),
+    total: z.number().int().min(0),
+    totalPages: z.number().int().min(0),
+  }),
+});
+export type PaginatedProductsResponseDto = z.infer<
+  typeof paginatedProductsResponseSchema
+>;
+
+export const homeContentResponseSchema = z.object({
+  banners: z.array(
+    z.object({
+      id: z.string().uuid(),
+      title: z.string(),
+      subtitle: z.string().nullable(),
+      desktopImageUrl: z.string(),
+      mobileImageUrl: z.string(),
+      linkUrl: z.string(),
+      ctaLabel: z.string().nullable(),
+      pricePaisa: z.number().int().positive().nullable(),
+      compareAtPricePaisa: z.number().int().positive().nullable(),
+      sortOrder: z.number().int(),
+    }),
+  ),
+  sections: z.array(
+    z.object({
+      key: z.enum(HOMEPAGE_SECTION_KEYS),
+      sortOrder: z.number().int(),
+      isActive: z.boolean(),
+      config: z.record(z.string(), z.unknown()),
+    }),
+  ),
+  categories: z.array(categoryPublicSchema),
+  newArrivals: z.array(productCardSchema),
+  bestSellers: z.array(productCardSchema),
+  hotDeals: z.array(productCardSchema),
+  voices: z.array(
+    z.object({
+      id: z.string().uuid(),
+      reviewerName: z.string(),
+      rating: z.number().int().min(1).max(5),
+      text: z.string(),
+      isVerifiedPurchase: z.boolean(),
+      product: z.object({
+        id: z.string().uuid(),
+        name: z.string(),
+        slug: z.string(),
+        basePrice: z.number().int().nonnegative(),
+        primaryImageUrl: z.string().nullable(),
+      }),
+    }),
+  ),
+});
+export type HomeContentDto = z.infer<typeof homeContentResponseSchema>;
