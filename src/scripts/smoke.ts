@@ -1,0 +1,720 @@
+/**
+ * Hefly Phase 1 End-to-End Smoke Verification (`pnpm smoke`)
+ *
+ * Exercises live HTTP routes against the real configured PostgreSQL database,
+ * prints PASS/FAIL per item, and cleans up all synthetic test rows in `finally`.
+ */
+import 'dotenv/config';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { eq, inArray } from 'drizzle-orm';
+import crypto from 'node:crypto';
+import type { Server } from 'node:http';
+import { AppModule } from '../app.module.js';
+import { sha256Hex, signFormTimestamp } from '../common/utils/security.js';
+import { closeDbClient, getDbClient } from '../db/client.js';
+import {
+  blocklist,
+  coupons,
+  customers,
+  emailVerificationTokens,
+  orders,
+  productVariants,
+  reviews,
+  stockMovements,
+} from '../db/schema/index.js';
+
+type SmokeResult = { name: string; pass: boolean; detail?: string };
+
+async function main() {
+  const results: SmokeResult[] = [];
+  const check = (name: string, pass: boolean, detail?: string) => {
+    results.push({ name, pass, detail });
+    const tag = pass ? 'PASS' : 'FAIL';
+    console.log(`${tag} | ${name}${detail ? ` (${detail})` : ''}`);
+  };
+
+  const { db } = getDbClient({ maxPool: 5 });
+
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    logger: ['error', 'warn'],
+  });
+  app.set('trust proxy', 1);
+  app.setGlobalPrefix('api/v1');
+  await app.listen(0, '127.0.0.1');
+  const server = app.getHttpServer() as Server;
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 3095;
+  const baseUrl = `http://127.0.0.1:${port}/api/v1`;
+
+  const proxySecret = process.env.SHOP_PROXY_SHARED_SECRET || '';
+  const formSecret =
+    process.env.FORM_TOKEN_SECRET || 'dev-ephemeral-form-token-secret';
+
+  const runSuffix = crypto.randomBytes(4).toString('hex');
+  const testCustomerEmail = `smoke-${runSuffix}@hefly.example`;
+  const testPhone1 = `01799${String(Math.floor(100000 + Math.random() * 899999))}`;
+  const testPhone2 = `01899${String(Math.floor(100000 + Math.random() * 899999))}`;
+  const testPhoneBkashDup = `01699${String(Math.floor(100000 + Math.random() * 899999))}`;
+  const testPhoneBlocked = `01999${String(Math.floor(100000 + Math.random() * 899999))}`;
+  const testCouponCode = `SMOKE${runSuffix.toUpperCase()}`;
+
+  const createdOrderIds: string[] = [];
+  const createdOrderNumbers: string[] = [];
+  let createdCustomerId: string | null = null;
+  let createdCouponId: string | null = null;
+  let createdReviewId: string | null = null;
+  let createdBlocklistId: string | null = null;
+  let targetVariantId: string | null = null;
+  let initialVariantStock = 0;
+
+  const apiFetch = async (
+    path: string,
+    init?: RequestInit & { clientIp?: string; token?: string },
+  ) => {
+    const headers = new Headers(init?.headers);
+    if (init?.body && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
+    if (init?.token) {
+      headers.set('authorization', `Bearer ${init.token}`);
+    }
+    if (proxySecret && init?.clientIp) {
+      headers.set('x-hefly-proxy-secret', proxySecret);
+      headers.set('x-hefly-client-ip', init.clientIp);
+    }
+    return fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+  };
+
+  try {
+    // 1. Health & Readiness
+    const healthRes = await apiFetch('/health');
+    check('API health liveness', healthRes.status === 200);
+
+    const readyRes = await apiFetch('/health/ready');
+    const readyBody = (await readyRes.json()) as { database?: string };
+    check(
+      'API readiness (Postgres)',
+      readyRes.status === 200 && readyBody.database === 'up',
+    );
+
+    // 2. Public settings + Content + Catalog
+    const settingsRes = await apiFetch('/settings/public');
+    const settingsBody = (await settingsRes.json()) as {
+      deliveryCharges?: { insideDhakaPaisa?: number; outsideDhakaPaisa?: number };
+    };
+    check(
+      'Public settings (৳60 / ৳120)',
+      settingsRes.status === 200 &&
+        settingsBody.deliveryCharges?.insideDhakaPaisa === 6000 &&
+        settingsBody.deliveryCharges?.outsideDhakaPaisa === 12000,
+    );
+
+    const homeRes = await apiFetch('/content/home');
+    check('Home content', homeRes.status === 200);
+
+    const productsRes = await apiFetch('/products?sort=newest');
+    const productsBody = (await productsRes.json()) as {
+      items: Array<{ slug: string }>;
+    };
+    const firstSlug = productsBody.items[0]?.slug;
+    check(
+      'Catalog products list',
+      productsRes.status === 200 && Boolean(firstSlug),
+      `slug=${firstSlug}`,
+    );
+
+    const badSortRes = await apiFetch('/products?sort=price');
+    check('Rejects price sort (400)', badSortRes.status === 400);
+
+    if (!firstSlug) {
+      throw new Error('No active seeded product found for smoke checkout');
+    }
+
+    const detailRes = await apiFetch(`/products/${firstSlug}`);
+    const detailBody = (await detailRes.json()) as {
+      variants: Array<{ id: string; stockQty: number }>;
+    };
+    const usableVariant = detailBody.variants.find((v) => v.stockQty >= 6);
+    if (!usableVariant) {
+      throw new Error('No variant with >= 6 stock found for smoke test');
+    }
+    targetVariantId = usableVariant.id;
+    initialVariantStock = usableVariant.stockQty;
+    check('Product detail & variants', detailRes.status === 200);
+
+    // 3. Admin Auth
+    const adminEmail = process.env.SEED_OWNER_EMAIL;
+    const adminPassword = process.env.SEED_OWNER_PASSWORD;
+    if (!adminEmail || !adminPassword) {
+      throw new Error('SEED_OWNER_EMAIL and SEED_OWNER_PASSWORD must be set');
+    }
+    const adminLoginRes = await apiFetch('/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+      clientIp: '198.51.100.1',
+    });
+    const adminLoginBody = (await adminLoginRes.json()) as {
+      accessToken: string;
+    };
+    const adminToken = adminLoginBody.accessToken;
+    check(
+      'Admin login',
+      adminLoginRes.status === 200 && Boolean(adminToken),
+    );
+
+    // 4. Customer Auth: Register -> Verify -> Login -> Refresh
+    const regRes = await apiFetch('/auth/register', {
+      method: 'POST',
+      clientIp: '198.51.100.2',
+      body: JSON.stringify({
+        name: 'Smoke Tester',
+        email: testCustomerEmail,
+        password: 'SmokePassword123!',
+      }),
+    });
+    check('Customer register', regRes.status === 200);
+
+    const [custRow] = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.email, testCustomerEmail))
+      .limit(1);
+    createdCustomerId = custRow?.id ?? null;
+
+    // Issue a known single-use verification token for smoke verification
+    const rawVerifyToken = crypto.randomBytes(24).toString('base64url');
+    if (createdCustomerId) {
+      await db.insert(emailVerificationTokens).values({
+        customerId: createdCustomerId,
+        tokenHash: sha256Hex(rawVerifyToken),
+        expiresAt: new Date(Date.now() + 3600_000),
+      });
+    }
+
+    const verifyRes = await apiFetch('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ token: rawVerifyToken }),
+    });
+    check('Customer verify email', verifyRes.status === 200);
+
+    const custLoginRes = await apiFetch('/auth/login', {
+      method: 'POST',
+      clientIp: '198.51.100.2',
+      body: JSON.stringify({
+        email: testCustomerEmail,
+        password: 'SmokePassword123!',
+      }),
+    });
+    const custLoginBody = (await custLoginRes.json()) as {
+      accessToken: string;
+      refreshToken: string;
+    };
+    const customerToken = custLoginBody.accessToken;
+    check(
+      'Customer login',
+      custLoginRes.status === 200 && Boolean(customerToken),
+    );
+
+    const custRefreshRes = await apiFetch('/auth/refresh', {
+      method: 'POST',
+      body: JSON.stringify({ refreshToken: custLoginBody.refreshToken }),
+    });
+    check('Customer refresh token rotation', custRefreshRes.status === 200);
+
+    // 5. Coupon create & validate
+    const couponCreateRes = await apiFetch('/admin/coupons', {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({
+        code: testCouponCode,
+        type: 'fixed',
+        value: 5000,
+        minSubtotal: 10000,
+        usageLimit: 10,
+      }),
+    });
+    const couponCreateBody = (await couponCreateRes.json()) as { id: string };
+    createdCouponId = couponCreateBody.id;
+
+    const couponValRes = await apiFetch('/coupons/validate', {
+      method: 'POST',
+      clientIp: '198.51.100.3',
+      body: JSON.stringify({
+        code: testCouponCode,
+        subtotalPaisa: 499000,
+        deliveryZone: 'inside_dhaka',
+      }),
+    });
+    const couponValBody = (await couponValRes.json()) as {
+      discountTotalPaisa?: number;
+    };
+    check(
+      'Coupon validate',
+      couponValRes.status === 200 && couponValBody.discountTotalPaisa === 5000,
+    );
+
+    // 6. §13.5 Invisible checks: honeypot & too-fast formToken
+    const validFormToken = signFormTimestamp(formSecret, Date.now() - 5000);
+    const fastFormToken = signFormTimestamp(formSecret, Date.now() - 400);
+
+    const honeypotRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.4',
+      headers: { 'Idempotency-Key': `smoke-hp-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Honeypot Bot',
+        phone: testPhone1,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        website: 'http://spam.example',
+        formToken: validFormToken,
+      }),
+    });
+    check('Abuse: honeypot rejected', honeypotRes.status === 400);
+
+    const fastRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.4',
+      headers: { 'Idempotency-Key': `smoke-fast-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Fast Bot',
+        phone: testPhone1,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: fastFormToken,
+      }),
+    });
+    check('Abuse: <3s formToken rejected', fastRes.status === 400);
+
+    // 7. Blocklist enforcement
+    const blkCreateRes = await apiFetch('/admin/blocklist', {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({
+        type: 'phone',
+        value: testPhoneBlocked,
+        reason: 'Smoke test block',
+      }),
+    });
+    const blkBody = (await blkCreateRes.json()) as { id: string };
+    createdBlocklistId = blkBody.id;
+
+    const blockedOrderRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.5',
+      headers: { 'Idempotency-Key': `smoke-blk-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Blocked Buyer',
+        phone: testPhoneBlocked,
+        addressLine: 'House 12 Road 5 Banani',
+        area: 'Banani',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    const blockedBody = (await blockedOrderRes.json()) as { message?: string };
+    check(
+      'Abuse: blocked phone generic rejection',
+      blockedOrderRes.status === 403 &&
+        Boolean(blockedBody.message?.includes("couldn't place this order online")),
+    );
+
+    // 8. Checkout (COD + Coupon) -> Stock Decrement -> Admin confirm -> Courier book -> Track
+    const order1Res = await apiFetch('/orders', {
+      method: 'POST',
+      token: customerToken,
+      clientIp: '198.51.100.10',
+      headers: { 'Idempotency-Key': `smoke-ord1-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Smoke Buyer One',
+        phone: testPhone1,
+        email: testCustomerEmail,
+        addressLine: 'House 14 Road 7 Uttara Sector 11',
+        area: 'Uttara',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        couponCode: testCouponCode,
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        campaignSource: { utmSource: 'facebook', fbclid: 'smoke-fbclid' },
+        formToken: validFormToken,
+      }),
+    });
+    const order1Body = (await order1Res.json()) as {
+      id: string;
+      orderNumber: string;
+      discountTotal: number;
+    };
+    if (order1Body.id) createdOrderIds.push(order1Body.id);
+    if (order1Body.orderNumber) createdOrderNumbers.push(order1Body.orderNumber);
+
+    const [afterOrd1Variant] = await db
+      .select({ stockQty: productVariants.stockQty })
+      .from(productVariants)
+      .where(eq(productVariants.id, targetVariantId));
+    const [couponAfterOrd1] = await db
+      .select({ usedCount: coupons.usedCount })
+      .from(coupons)
+      .where(eq(coupons.id, createdCouponId));
+    check(
+      'Checkout COD + coupon + stock decrement',
+      order1Res.status === 201 &&
+        order1Body.discountTotal === 5000 &&
+        afterOrd1Variant?.stockQty === initialVariantStock - 1 &&
+        couponAfterOrd1?.usedCount === 1,
+    );
+
+    // Confirm call -> Confirm -> Book courier (mock mode)
+    const callRes = await apiFetch(
+      `/admin/orders/${order1Body.id}/confirm-call`,
+      {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({
+          note: 'Confirmed with customer on phone',
+          confirmOrder: true,
+        }),
+      },
+    );
+    const bookRes = await apiFetch(
+      `/admin/orders/${order1Body.id}/book-courier`,
+      {
+        method: 'POST',
+        token: adminToken,
+      },
+    );
+    const bookBody = (await bookRes.json()) as {
+      status: string;
+      trackingCode: string | null;
+    };
+    check(
+      'Admin confirm call + courier book (test mode)',
+      callRes.status === 200 &&
+        bookRes.status === 200 &&
+        bookBody.status === 'shipped' &&
+        Boolean(bookBody.trackingCode),
+    );
+
+    // Track order + identical reply check
+    const trackOkRes = await apiFetch(
+      `/orders/track?orderNumber=${order1Body.orderNumber}&phone=${testPhone1}`,
+      { clientIp: '198.51.100.11' },
+    );
+    const trackMissingRes = await apiFetch(
+      `/orders/track?orderNumber=HF-999999&phone=${testPhone1}`,
+      { clientIp: '198.51.100.11' },
+    );
+    const trackMismatchRes = await apiFetch(
+      `/orders/track?orderNumber=${order1Body.orderNumber}&phone=${testPhone2}`,
+      { clientIp: '198.51.100.11' },
+    );
+    const missingText = await trackMissingRes.text();
+    const mismatchText = await trackMismatchRes.text();
+    check(
+      'Track order + identical missing/mismatch reply',
+      trackOkRes.status === 200 &&
+        trackMissingRes.status === 404 &&
+        trackMismatchRes.status === 404 &&
+        missingText === mismatchText,
+    );
+
+    // 9. bKash Manual + duplicate txn ID rejection
+    const bkashTxn = `TXN${runSuffix.toUpperCase()}`;
+    const bkash1Res = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.12',
+      headers: { 'Idempotency-Key': `smoke-bk1-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Bkash Buyer',
+        phone: testPhone2,
+        addressLine: 'House 20 Road 3 Mirpur 10',
+        area: 'Mirpur',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'bkash_manual',
+        bkashTxnId: bkashTxn,
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    const bkash1Body = (await bkash1Res.json()) as {
+      id: string;
+      orderNumber: string;
+      paymentStatus: string;
+    };
+    if (bkash1Body.id) createdOrderIds.push(bkash1Body.id);
+    if (bkash1Body.orderNumber) createdOrderNumbers.push(bkash1Body.orderNumber);
+
+    const bkashDupRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.13',
+      headers: { 'Idempotency-Key': `smoke-bk2-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Bkash Dup Buyer',
+        phone: testPhoneBkashDup,
+        addressLine: 'House 21 Road 3 Mirpur 10',
+        area: 'Mirpur',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'bkash_manual',
+        bkashTxnId: bkashTxn,
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    check(
+      'bKash manual + duplicate txn rejected (409)',
+      bkash1Res.status === 201 &&
+        bkash1Body.paymentStatus === 'pending_verification' &&
+        bkashDupRes.status === 409,
+    );
+
+    // Confirm bkash1 so testPhone2 has 0 open pending orders, then test mark-fake restock + 4th order 429
+    await apiFetch(`/admin/orders/${bkash1Body.id}/mark-fake`, {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({ reason: 'Smoke restock check', blockPhone: false }),
+    });
+
+    // 10. Needs-review gate: place a flagged order (high value >= ৳8,000 -> +20, plus force needsReview)
+    const ordFlagRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.14',
+      headers: { 'Idempotency-Key': `smoke-flag-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Flagged Buyer',
+        phone: testPhone2,
+        addressLine: 'House 30 Road 9 Gulshan 2',
+        area: 'Gulshan',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    const ordFlagBody = (await ordFlagRes.json()) as {
+      id: string;
+      orderNumber: string;
+    };
+    if (ordFlagBody.id) createdOrderIds.push(ordFlagBody.id);
+    if (ordFlagBody.orderNumber) {
+      createdOrderNumbers.push(ordFlagBody.orderNumber);
+    }
+
+    // Explicitly mark needsReview=true to deterministically test the gate
+    await db
+      .update(orders)
+      .set({ needsReview: true, riskScore: 60, riskFlags: ['smoke_flagged'] })
+      .where(eq(orders.id, ordFlagBody.id));
+
+    const blockedConfirmRes = await apiFetch(
+      `/admin/orders/${ordFlagBody.id}/status`,
+      {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({ status: 'confirmed' }),
+      },
+    );
+    await apiFetch(`/admin/orders/${ordFlagBody.id}/confirm-call`, {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({ note: 'Called flagged buyer', confirmOrder: true }),
+    });
+    const afterConfirmRes = await apiFetch(`/admin/orders/${ordFlagBody.id}`, {
+      token: adminToken,
+    });
+    const afterConfirmBody = (await afterConfirmRes.json()) as {
+      status: string;
+    };
+    check(
+      'Abuse: needs_review blocked until call logged',
+      blockedConfirmRes.status === 400 && afterConfirmBody.status === 'confirmed',
+    );
+
+    // 11. 4th order from same phone within 1h rejected (testPhone2 now has 2 prior orders in 1h: bkash1 + ordFlag)
+    const ord3Res = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.15',
+      headers: { 'Idempotency-Key': `smoke-p3-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Phone Limit Buyer 3',
+        phone: testPhone2,
+        addressLine: 'House 31 Road 9 Gulshan 2',
+        area: 'Gulshan',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    const ord3Body = (await ord3Res.json()) as {
+      id: string;
+      orderNumber: string;
+    };
+    if (ord3Body.id) createdOrderIds.push(ord3Body.id);
+    if (ord3Body.orderNumber) createdOrderNumbers.push(ord3Body.orderNumber);
+
+    const ord4Res = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.16',
+      headers: { 'Idempotency-Key': `smoke-p4-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Phone Limit Buyer 4',
+        phone: testPhone2,
+        addressLine: 'House 32 Road 9 Gulshan 2',
+        area: 'Gulshan',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    check(
+      'Abuse: 4th order from same phone in 1h rejected (429)',
+      ord3Res.status === 201 && ord4Res.status === 429,
+    );
+
+    // 12. Expired unconfirmed pending order auto-cancels and restocks
+    const [stockBeforeExpire] = await db
+      .select({ stockQty: productVariants.stockQty })
+      .from(productVariants)
+      .where(eq(productVariants.id, targetVariantId));
+
+    await db
+      .update(orders)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(orders.id, ord3Body.id));
+
+    const expireRes = await apiFetch('/admin/orders/expire-pending', {
+      method: 'POST',
+      token: adminToken,
+    });
+    const expireBody = (await expireRes.json()) as {
+      expiredOrderNumbers: string[];
+    };
+    const [stockAfterExpire] = await db
+      .select({ stockQty: productVariants.stockQty })
+      .from(productVariants)
+      .where(eq(productVariants.id, targetVariantId));
+    check(
+      'Abuse: expired pending order auto-cancels & restocks',
+      expireRes.status === 200 &&
+        expireBody.expiredOrderNumbers.includes(ord3Body.orderNumber) &&
+        stockAfterExpire?.stockQty === (stockBeforeExpire?.stockQty ?? 0) + 1,
+    );
+
+    // 13. Review submit (pending) -> admin approve -> visible in /reviews/voices
+    const revSubRes = await apiFetch(`/products/${firstSlug}/reviews`, {
+      method: 'POST',
+      token: customerToken,
+      body: JSON.stringify({
+        rating: 5,
+        text: `Smoke verified review ${runSuffix}`,
+      }),
+    });
+    const revSubBody = (await revSubRes.json()) as {
+      id: string;
+      status: string;
+      isVerifiedPurchase: boolean;
+    };
+    createdReviewId = revSubBody.id;
+
+    const revModRes = await apiFetch(`/admin/reviews/${createdReviewId}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: JSON.stringify({ status: 'approved' }),
+    });
+    const voicesRes = await apiFetch('/reviews/voices');
+    const voicesBody = (await voicesRes.json()) as Array<{ id: string }>;
+    check(
+      'Review submit -> approve -> CUSTOMER VOICES',
+      revSubRes.status === 201 &&
+        revSubBody.status === 'pending' &&
+        revSubBody.isVerifiedPurchase === true &&
+        revModRes.status === 200 &&
+        voicesBody.some((v) => v.id === createdReviewId),
+    );
+
+    // 14. Rate limit trips 429 with Retry-After header
+    let tripped429 = false;
+    let hasRetryAfter = false;
+    for (let i = 0; i < 12; i++) {
+      const r = await apiFetch('/coupons/validate', {
+        method: 'POST',
+        clientIp: '198.51.100.99',
+        body: JSON.stringify({
+          code: testCouponCode,
+          subtotalPaisa: 499000,
+        }),
+      });
+      if (r.status === 429) {
+        tripped429 = true;
+        hasRetryAfter = Boolean(r.headers.get('retry-after'));
+        break;
+      }
+    }
+    check(
+      'Rate limit trips 429 with Retry-After',
+      tripped429 && hasRetryAfter,
+    );
+
+    const failed = results.filter((r) => !r.pass);
+    if (failed.length > 0) {
+      process.exitCode = 1;
+    }
+  } finally {
+    // Cleanup synthetic test records and restore variant stock
+    if (createdReviewId) {
+      await db.delete(reviews).where(eq(reviews.id, createdReviewId));
+    }
+    if (createdBlocklistId) {
+      await db.delete(blocklist).where(eq(blocklist.id, createdBlocklistId));
+    }
+    if (createdOrderNumbers.length > 0) {
+      await db
+        .delete(stockMovements)
+        .where(inArray(stockMovements.refId, createdOrderNumbers));
+    }
+    if (createdOrderIds.length > 0) {
+      await db.delete(orders).where(inArray(orders.id, createdOrderIds));
+    }
+    if (createdCouponId) {
+      await db.delete(coupons).where(eq(coupons.id, createdCouponId));
+    }
+    if (createdCustomerId) {
+      await db
+        .delete(customers)
+        .where(eq(customers.id, createdCustomerId));
+    }
+    if (targetVariantId) {
+      await db
+        .update(productVariants)
+        .set({ stockQty: initialVariantStock })
+        .where(eq(productVariants.id, targetVariantId));
+    }
+
+    await app.close();
+    await closeDbClient();
+  }
+}
+
+await main();

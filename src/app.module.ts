@@ -2,17 +2,28 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { AbuseModule } from './abuse/abuse.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CartModule } from './cart/cart.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
+import { HeflyThrottlerGuard } from './common/guards/hefly-throttler.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 import { validateEnv } from './config/env.js';
 import { ContentModule } from './content/content.module.js';
+import { CouponsModule } from './coupons/coupons.module.js';
+import { CourierModule } from './courier/courier.module.js';
+import { CustomersModule } from './customers/customers.module.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { OrdersModule } from './orders/orders.module.js';
+import { ReportsModule } from './reports/reports.module.js';
+import { ReturnsModule } from './returns/returns.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 
@@ -31,6 +42,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       envFilePath: ['.env'],
       validate: validateEnv,
     }),
+    ScheduleModule.forRoot(),
     DatabaseModule,
     ThrottlerModule.forRoot({
       throttlers: [
@@ -42,11 +54,20 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     HealthModule,
     SettingsModule,
+    AbuseModule,
     NotificationsModule,
     AuthModule,
     CatalogModule,
     ContentModule,
     UploadsModule,
+    CartModule,
+    CouponsModule,
+    CourierModule,
+    OrdersModule,
+    CustomersModule,
+    ReviewsModule,
+    ReturnsModule,
+    ReportsModule,
   ],
   providers: [
     {
@@ -59,7 +80,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     },
     {
       provide: APP_GUARD,
-      useClass: ThrottlerGuard,
+      useClass: HeflyThrottlerGuard,
     },
     {
       provide: APP_FILTER,

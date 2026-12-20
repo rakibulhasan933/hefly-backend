@@ -14,6 +14,7 @@ import type { Database } from '../../db/client.js';
 import { InjectDb } from '../../db/database.module.js';
 import { adminUsers, customers } from '../../db/schema/index.js';
 import type { AuthenticatedUser } from '../decorators/current-user.decorator.js';
+import { OPTIONAL_AUTH_KEY } from '../decorators/optional-auth.decorator.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import { getAccessSecretKey } from '../utils/jwt-secrets.js';
 
@@ -32,11 +33,17 @@ export class JwtAuthGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
+    const isOptionalAuth = this.reflector.getAllAndOverride<boolean>(
+      OPTIONAL_AUTH_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
     const req = context
       .switchToHttp()
       .getRequest<Request & { user?: AuthenticatedUser }>();
     const authHeader = req.header('authorization');
     if (!authHeader?.startsWith('Bearer ')) {
+      if (isOptionalAuth) return true;
       throw new UnauthorizedException({
         statusCode: 401,
         message: 'Authentication required',
@@ -46,6 +53,7 @@ export class JwtAuthGuard implements CanActivate {
 
     const token = authHeader.slice(7).trim();
     if (!token) {
+      if (isOptionalAuth) return true;
       throw new UnauthorizedException({
         statusCode: 401,
         message: 'Authentication required',

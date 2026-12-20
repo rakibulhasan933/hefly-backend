@@ -1,0 +1,1237 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lt,
+  or,
+  sql,
+} from 'drizzle-orm';
+import type { Response } from 'express';
+import crypto from 'node:crypto';
+import { AbuseService } from '../abuse/abuse.service.js';
+import {
+  normalizeBdPhone,
+  type OrderStatus,
+} from '../common/contracts.js';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { isPgUniqueViolation } from '../common/utils/security.js';
+import type { AppEnv } from '../config/env.js';
+import type { CourierProvider } from '../courier/courier.adapter.js';
+import { COURIER_PROVIDER } from '../courier/courier.module.js';
+import { SteadfastCourierAdapter } from '../courier/steadfast-courier.adapter.js';
+import { CouponsService } from '../coupons/coupons.service.js';
+import type { Database } from '../db/client.js';
+import { InjectDb } from '../db/database.module.js';
+import {
+  coupons,
+  customers,
+  orderItems,
+  orders,
+  orderStatusHistory,
+  payments,
+  productImages,
+  products,
+  productVariants,
+  stockMovements,
+} from '../db/schema/index.js';
+import { SettingsService } from '../settings/settings.service.js';
+import type {
+  AdminOrdersQueryDto,
+  ConfirmCallDto,
+  CourierWebhookBodyDto,
+  CreateOrderDto,
+  MarkFakeDto,
+  TrackOrderQueryDto,
+  UpdateOrderStatusDto,
+  VerifyBkashDto,
+} from './orders.schemas.js';
+
+const TRACK_NOT_FOUND_BODY = {
+  statusCode: 404,
+  message: 'Order not found. Please check your order number and phone number.',
+  code: 'ORDER_NOT_FOUND',
+};
+
+const VALID_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending: ['confirmed', 'cancelled'],
+  confirmed: ['shipped', 'cancelled'],
+  shipped: ['delivered', 'returned', 'delivery_failed'],
+  delivery_failed: ['shipped', 'returned', 'delivered'],
+  delivered: ['returned'],
+  returned: [],
+  cancelled: [],
+};
+
+@Injectable()
+export class OrdersService {
+  constructor(
+    @InjectDb() private readonly db: Database,
+    private readonly config: ConfigService<AppEnv, true>,
+    private readonly abuseService: AbuseService,
+    private readonly settingsService: SettingsService,
+    private readonly couponsService: CouponsService,
+    @Inject(COURIER_PROVIDER)
+    private readonly courierProvider: CourierProvider,
+    private readonly steadfastAdapter: SteadfastCourierAdapter,
+  ) {}
+
+  async createOrder(params: {
+    dto: CreateOrderDto;
+    idempotencyKey: string | undefined;
+    clientIp: string;
+    user?: AuthenticatedUser;
+    res?: Response;
+  }) {
+    const route = '/api/v1/orders';
+    const idempotencyKey = params.idempotencyKey?.trim();
+    if (!idempotencyKey || idempotencyKey.length < 8) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Idempotency-Key header is required',
+        code: 'MISSING_IDEMPOTENCY_KEY',
+      });
+    }
+
+    // Idempotent replay check before running rate/anti-bot checks
+    const [existingOrder] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.idempotencyKey, idempotencyKey))
+      .limit(1);
+
+    if (existingOrder) {
+      return this.formatPublicOrderConfirmation(existingOrder.id);
+    }
+
+    const dto = params.dto;
+
+    // 1. Validate BD phone
+    let phoneNormalized: string;
+    try {
+      phoneNormalized = normalizeBdPhone(dto.phone);
+    } catch {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Please enter a valid Bangladesh mobile number (01XXXXXXXXX).',
+        code: 'INVALID_PHONE',
+      });
+    }
+
+    // 2. Invisible checks (honeypot, signed form-start timestamp, Turnstile)
+    await this.abuseService.verifyFormAntiBotChecks({
+      honeypot: dto.website,
+      formToken: dto.formToken,
+      turnstileToken: dto.turnstileToken,
+      clientIp: params.clientIp,
+      route,
+    });
+
+    // 3. Name and address sanity checks
+    this.abuseService.validateNameAndAddress(
+      dto.recipientName,
+      dto.addressLine,
+    );
+
+    const protection = await this.abuseService.getOrderProtectionConfig();
+    const ipHash = this.abuseService.computeIpHash(params.clientIp);
+    const addressHash = this.abuseService.computeAddressHash(
+      dto.addressLine,
+      dto.area,
+      dto.district,
+    );
+
+    // 4. Per-phone / per-IP / cooldown rate limits (§13.2)
+    await this.abuseService.consumeRateBucket({
+      key: `orders:phone:${phoneNormalized}`,
+      limit: protection.rateLimits.ordersPerPhonePerHour,
+      windowMs: 3_600_000,
+      route,
+      res: params.res,
+    });
+    await this.abuseService.consumeRateBucket({
+      key: `orders:ip:${ipHash}`,
+      limit: protection.rateLimits.ordersPerIpPerHour,
+      windowMs: 3_600_000,
+      route,
+      res: params.res,
+    });
+    if (protection.rateLimits.ordersCooldownSeconds > 0) {
+      await this.abuseService.consumeRateBucket({
+        key: `orders:cooldown:${ipHash}`,
+        limit: 1,
+        windowMs: protection.rateLimits.ordersCooldownSeconds * 1000,
+        route,
+        res: params.res,
+      });
+    }
+
+    // 5. Blocklist check (§13.3)
+    await this.abuseService.assertNotBlocklisted({
+      phoneNormalized,
+      email: dto.email,
+      addressHash,
+      ipHash,
+      route,
+    });
+
+    // 6. Payment method toggle check
+    const publicSettings = await this.settingsService.getPublicSettings();
+    if (
+      dto.paymentMethod === 'cod' &&
+      !publicSettings.paymentMethods.codEnabled
+    ) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Cash on Delivery is currently unavailable.',
+        code: 'PAYMENT_METHOD_DISABLED',
+      });
+    }
+    if (
+      dto.paymentMethod === 'bkash_manual' &&
+      !publicSettings.paymentMethods.bkashManualEnabled
+    ) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'bKash Manual payment is currently unavailable.',
+        code: 'PAYMENT_METHOD_DISABLED',
+      });
+    }
+
+    // 7. Merge duplicate variant rows & enforce quantity caps
+    const qtyByVariant = new Map<string, number>();
+    for (const item of dto.items) {
+      qtyByVariant.set(
+        item.variantId,
+        (qtyByVariant.get(item.variantId) ?? 0) + item.qty,
+      );
+    }
+
+    let totalQty = 0;
+    for (const qty of qtyByVariant.values()) {
+      if (qty > protection.maxQtyPerVariant) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `Maximum ${protection.maxQtyPerVariant} units allowed per variant.`,
+          code: 'MAX_QTY_EXCEEDED',
+        });
+      }
+      totalQty += qty;
+    }
+    if (totalQty > protection.maxItemsPerOrder) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: `Maximum ${protection.maxItemsPerOrder} items allowed per order.`,
+        code: 'MAX_ORDER_ITEMS_EXCEEDED',
+      });
+    }
+
+    const variantIds = Array.from(qtyByVariant.keys());
+    const variantRows = await this.db
+      .select({
+        variantId: productVariants.id,
+        size: productVariants.size,
+        colour: productVariants.colour,
+        priceOverride: productVariants.priceOverride,
+        stockQty: productVariants.stockQty,
+        productId: products.id,
+        productName: products.name,
+        basePrice: products.basePrice,
+        status: products.status,
+        deletedAt: products.deletedAt,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(inArray(productVariants.id, variantIds));
+
+    if (variantRows.length !== variantIds.length) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'One or more selected items are no longer available.',
+        code: 'VARIANT_NOT_FOUND',
+      });
+    }
+
+    const productIds = Array.from(new Set(variantRows.map((v) => v.productId)));
+    const imageRows = await this.db
+      .select({
+        productId: productImages.productId,
+        url: productImages.url,
+      })
+      .from(productImages)
+      .where(inArray(productImages.productId, productIds))
+      .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder));
+    const imageMap = new Map<string, string>();
+    for (const img of imageRows) {
+      if (!imageMap.has(img.productId)) {
+        imageMap.set(img.productId, img.url);
+      }
+    }
+
+    let subtotal = 0;
+    const preparedItems = variantRows.map((v) => {
+      if (v.status !== 'active' || v.deletedAt) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `${v.productName} is not currently available.`,
+          code: 'PRODUCT_UNAVAILABLE',
+        });
+      }
+      const qty = qtyByVariant.get(v.variantId)!;
+      if (v.stockQty < qty) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: `Insufficient stock for ${v.productName} (${v.size}/${v.colour}).`,
+          code: 'INSUFFICIENT_STOCK',
+        });
+      }
+      const unitPrice = v.priceOverride ?? v.basePrice;
+      const lineTotal = unitPrice * qty;
+      subtotal += lineTotal;
+      return {
+        productId: v.productId,
+        variantId: v.variantId,
+        nameSnapshot: v.productName,
+        size: v.size,
+        colour: v.colour,
+        unitPrice,
+        qty,
+        lineTotal,
+        imageUrlSnapshot: imageMap.get(v.productId) ?? null,
+      };
+    });
+
+    // 8. Delivery charge + coupon calculation
+    let deliveryCharge =
+      dto.deliveryZone === 'inside_dhaka'
+        ? publicSettings.deliveryCharges.insideDhakaPaisa
+        : publicSettings.deliveryCharges.outsideDhakaPaisa;
+
+    if (
+      publicSettings.deliveryCharges.freeDeliveryThresholdPaisa !== null &&
+      subtotal >= publicSettings.deliveryCharges.freeDeliveryThresholdPaisa
+    ) {
+      deliveryCharge = 0;
+    }
+
+    let couponId: string | null = null;
+    let discountTotal = 0;
+    if (dto.couponCode) {
+      const evaluated = await this.couponsService.evaluateCoupon({
+        code: dto.couponCode,
+        subtotalPaisa: subtotal,
+        deliveryZone: dto.deliveryZone,
+        phone: phoneNormalized,
+      });
+      couponId = evaluated.couponId;
+      if (evaluated.freeDelivery) {
+        deliveryCharge = 0;
+      } else {
+        discountTotal = evaluated.discountTotalPaisa;
+      }
+    }
+
+    const grandTotal = Math.max(0, subtotal + deliveryCharge - discountTotal);
+
+    // 9. COD risk scoring + open pending hoarding cap (§13.3)
+    const risk = await this.abuseService.assessCodRisk({
+      phoneNormalized,
+      ipHash,
+      addressLine: dto.addressLine,
+      area: dto.area,
+      district: dto.district,
+      grandTotalPaisa: grandTotal,
+      protection,
+      route,
+    });
+
+    const expiresAt = new Date(
+      Date.now() + protection.pendingAutoCancelHours * 3_600_000,
+    );
+
+    const customerUserId =
+      params.user?.type === 'customer' ? params.user.id : null;
+
+    // 10. Atomic DB transaction: conditional stock decrement + order + items + payment + history
+    let createdOrderId: string;
+    try {
+      createdOrderId = await this.db.transaction(async (tx) => {
+        for (const item of preparedItems) {
+          const [decremented] = await tx
+            .update(productVariants)
+            .set({
+              stockQty: sql`${productVariants.stockQty} - ${item.qty}`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(productVariants.id, item.variantId),
+                gte(productVariants.stockQty, item.qty),
+              ),
+            )
+            .returning({ id: productVariants.id });
+
+          if (!decremented) {
+            throw new ConflictException({
+              statusCode: 409,
+              message: `Insufficient stock for ${item.nameSnapshot} (${item.size}/${item.colour}).`,
+              code: 'INSUFFICIENT_STOCK',
+            });
+          }
+        }
+
+        if (couponId) {
+          const [updatedCoupon] = await tx
+            .update(coupons)
+            .set({
+              usedCount: sql`${coupons.usedCount} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(coupons.id, couponId),
+                or(
+                  sql`${coupons.usageLimit} is null`,
+                  sql`${coupons.usedCount} < ${coupons.usageLimit}`,
+                ),
+              ),
+            )
+            .returning({ id: coupons.id });
+
+          if (!updatedCoupon) {
+            throw new BadRequestException({
+              statusCode: 400,
+              message: 'This coupon has reached its usage limit.',
+              code: 'COUPON_LIMIT_REACHED',
+            });
+          }
+        }
+
+        let resolvedCustomerId = customerUserId;
+        if (!resolvedCustomerId && dto.email) {
+          const [existingCustomer] = await tx
+            .select({ id: customers.id })
+            .from(customers)
+            .where(eq(customers.email, dto.email))
+            .limit(1);
+
+          if (existingCustomer) {
+            resolvedCustomerId = existingCustomer.id;
+          } else {
+            const [guestCustomer] = await tx
+              .insert(customers)
+              .values({
+                name: dto.recipientName,
+                email: dto.email,
+                phone: phoneNormalized,
+              })
+              .returning({ id: customers.id });
+            resolvedCustomerId = guestCustomer.id;
+          }
+        }
+
+        const isBkash = dto.paymentMethod === 'bkash_manual';
+        const [order] = await tx
+          .insert(orders)
+          .values({
+            customerId: resolvedCustomerId,
+            status: 'pending',
+            subtotal,
+            deliveryCharge,
+            discountTotal,
+            grandTotal,
+            paymentMethod: dto.paymentMethod,
+            paymentStatus: isBkash ? 'pending_verification' : 'unpaid',
+            bkashTxnId: isBkash ? dto.bkashTxnId! : null,
+            deliveryZone: dto.deliveryZone,
+            shippingSnapshot: {
+              recipientName: dto.recipientName,
+              phone: phoneNormalized,
+              addressLine: dto.addressLine,
+              area: dto.area,
+              district: dto.district,
+              zone: dto.deliveryZone,
+            },
+            couponId,
+            idempotencyKey,
+            campaignSource: dto.campaignSource ?? null,
+            codAmount: isBkash ? 0 : grandTotal,
+            phoneNormalized,
+            ipHash,
+            riskScore: risk.riskScore,
+            riskFlags: risk.riskFlags,
+            needsReview: risk.needsReview,
+            expiresAt,
+          })
+          .returning();
+
+        for (const item of preparedItems) {
+          await tx.insert(orderItems).values({
+            orderId: order.id,
+            ...item,
+          });
+
+          await tx.insert(stockMovements).values({
+            variantId: item.variantId,
+            delta: -item.qty,
+            reason: 'order',
+            refId: order.orderNumber,
+            note: `Order ${order.orderNumber} checkout`,
+          });
+        }
+
+        await tx.insert(payments).values({
+          orderId: order.id,
+          method: dto.paymentMethod,
+          amount: grandTotal,
+          status: isBkash ? 'pending_verification' : 'unpaid',
+          providerRef: isBkash ? dto.bkashTxnId! : null,
+        });
+
+        await tx.insert(orderStatusHistory).values({
+          orderId: order.id,
+          fromStatus: null,
+          toStatus: 'pending',
+          actor: resolvedCustomerId ? 'customer' : 'system',
+          actorId: resolvedCustomerId,
+          note: isBkash
+            ? 'Order placed with bKash Manual payment'
+            : 'Order placed with Cash on Delivery',
+        });
+
+        return order.id;
+      });
+    } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        // Could be duplicate idempotencyKey race or duplicate bKash txn ID
+        const [replay] = await this.db
+          .select({ id: orders.id })
+          .from(orders)
+          .where(eq(orders.idempotencyKey, idempotencyKey))
+          .limit(1);
+        if (replay) {
+          return this.formatPublicOrderConfirmation(replay.id);
+        }
+        throw new ConflictException({
+          statusCode: 409,
+          message: 'This bKash Transaction ID has already been used.',
+          code: 'DUPLICATE_BKASH_TXN',
+        });
+      }
+      throw error;
+    }
+
+    return this.formatPublicOrderConfirmation(createdOrderId);
+  }
+
+  private async formatPublicOrderConfirmation(orderId: string) {
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const items = await this.db
+      .select()
+      .from(orderItems)
+      .where(eq(orderItems.orderId, order.id));
+
+    return {
+      id: order.id,
+      orderNumber: order.orderNumber,
+      status: order.status,
+      subtotal: order.subtotal,
+      deliveryCharge: order.deliveryCharge,
+      discountTotal: order.discountTotal,
+      grandTotal: order.grandTotal,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      deliveryZone: order.deliveryZone,
+      needsReview: order.needsReview,
+      createdAt: order.createdAt.toISOString(),
+      items,
+    };
+  }
+
+  async trackOrder(query: TrackOrderQueryDto) {
+    const route = '/api/v1/orders/track';
+    const orderNumber = query.orderNumber.trim().toUpperCase();
+
+    let phoneNormalized: string;
+    try {
+      phoneNormalized = normalizeBdPhone(query.phone);
+    } catch {
+      throw new NotFoundException(TRACK_NOT_FOUND_BODY);
+    }
+
+    if (this.abuseService.isTrackLocked(orderNumber, phoneNormalized)) {
+      throw new NotFoundException(TRACK_NOT_FOUND_BODY);
+    }
+
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(
+        and(
+          eq(orders.orderNumber, orderNumber),
+          eq(orders.phoneNormalized, phoneNormalized),
+        ),
+      )
+      .limit(1);
+
+    if (!order) {
+      await this.abuseService.recordTrackFailure(
+        orderNumber,
+        phoneNormalized,
+        route,
+      );
+      throw new NotFoundException(TRACK_NOT_FOUND_BODY);
+    }
+
+    this.abuseService.clearTrackFailures(orderNumber, phoneNormalized);
+
+    const [items, history] = await Promise.all([
+      this.db
+        .select({
+          id: orderItems.id,
+          nameSnapshot: orderItems.nameSnapshot,
+          size: orderItems.size,
+          colour: orderItems.colour,
+          unitPrice: orderItems.unitPrice,
+          qty: orderItems.qty,
+          lineTotal: orderItems.lineTotal,
+          imageUrlSnapshot: orderItems.imageUrlSnapshot,
+        })
+        .from(orderItems)
+        .where(eq(orderItems.orderId, order.id)),
+      this.db
+        .select({
+          fromStatus: orderStatusHistory.fromStatus,
+          toStatus: orderStatusHistory.toStatus,
+          actor: orderStatusHistory.actor,
+          note: orderStatusHistory.note,
+          createdAt: orderStatusHistory.createdAt,
+        })
+        .from(orderStatusHistory)
+        .where(eq(orderStatusHistory.orderId, order.id))
+        .orderBy(asc(orderStatusHistory.createdAt)),
+    ]);
+
+    return {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      subtotal: order.subtotal,
+      deliveryCharge: order.deliveryCharge,
+      discountTotal: order.discountTotal,
+      grandTotal: order.grandTotal,
+      courierProvider: order.courierProvider,
+      trackingCode: order.trackingCode,
+      createdAt: order.createdAt.toISOString(),
+      items,
+      statusHistory: history.map((h) => ({
+        ...h,
+        createdAt: h.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  // ================= ADMIN ORDERS =================
+
+  async listAdminOrders(query: AdminOrdersQueryDto) {
+    const conditions = [];
+    if (query.status) conditions.push(eq(orders.status, query.status));
+    if (query.needsReview !== undefined) {
+      conditions.push(eq(orders.needsReview, query.needsReview));
+    }
+    if (query.date) {
+      const start = new Date(`${query.date}T00:00:00.000+06:00`);
+      const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+      conditions.push(gte(orders.createdAt, start), lt(orders.createdAt, end));
+    }
+    if (query.q) {
+      const term = `%${query.q}%`;
+      conditions.push(
+        or(
+          ilike(orders.orderNumber, term),
+          ilike(orders.phoneNormalized, term),
+          sql`${orders.shippingSnapshot}->>'recipientName' ilike ${term}`,
+        )!,
+      );
+    }
+
+    const whereClause = conditions.length ? and(...conditions) : undefined;
+    const [{ total }] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(orders)
+      .where(whereClause);
+
+    const items = await this.db
+      .select()
+      .from(orders)
+      .where(whereClause)
+      .orderBy(desc(orders.needsReview), desc(orders.createdAt))
+      .limit(query.limit)
+      .offset((query.page - 1) * query.limit);
+
+    return {
+      items,
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  }
+
+  async getAdminOrderById(id: string) {
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, id))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const [items, history, paymentRows] = await Promise.all([
+      this.db
+        .select()
+        .from(orderItems)
+        .where(eq(orderItems.orderId, order.id)),
+      this.db
+        .select()
+        .from(orderStatusHistory)
+        .where(eq(orderStatusHistory.orderId, order.id))
+        .orderBy(asc(orderStatusHistory.createdAt)),
+      this.db
+        .select()
+        .from(payments)
+        .where(eq(payments.orderId, order.id))
+        .orderBy(desc(payments.createdAt)),
+    ]);
+
+    return { ...order, items, statusHistory: history, payments: paymentRows };
+  }
+
+  async logConfirmationCall(
+    orderId: string,
+    dto: ConfirmCallDto,
+    adminId: string,
+  ) {
+    const now = new Date();
+    await this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .limit(1);
+      if (!order) {
+        throw new NotFoundException({
+          statusCode: 404,
+          message: 'Order not found',
+          code: 'ORDER_NOT_FOUND',
+        });
+      }
+
+      const nextStatus: OrderStatus =
+        dto.confirmOrder && order.status === 'pending'
+          ? 'confirmed'
+          : order.status;
+
+      await tx
+        .update(orders)
+        .set({
+          confirmationCalledAt: now,
+          confirmationCalledBy: adminId,
+          confirmationNote: dto.note,
+          status: nextStatus,
+          expiresAt: nextStatus === 'confirmed' ? null : order.expiresAt,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      if (nextStatus !== order.status) {
+        await tx.insert(orderStatusHistory).values({
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: nextStatus,
+          actor: 'admin',
+          actorId: adminId,
+          note: `Confirmed after call: ${dto.note}`,
+        });
+      }
+    });
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async updateOrderStatus(
+    orderId: string,
+    dto: UpdateOrderStatusDto,
+    adminId: string,
+  ) {
+    const now = new Date();
+
+    await this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .limit(1);
+
+      if (!order) {
+        throw new NotFoundException({
+          statusCode: 404,
+          message: 'Order not found',
+          code: 'ORDER_NOT_FOUND',
+        });
+      }
+
+      if (order.status === dto.status) return;
+
+      const allowed = VALID_TRANSITIONS[order.status] ?? [];
+      if (!allowed.includes(dto.status)) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `Cannot transition order from ${order.status} to ${dto.status}.`,
+          code: 'INVALID_STATUS_TRANSITION',
+        });
+      }
+
+      if (
+        dto.status === 'confirmed' &&
+        order.needsReview &&
+        !order.confirmationCalledAt
+      ) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message:
+            'Flagged orders require a logged confirmation call before confirming.',
+          code: 'CONFIRMATION_CALL_REQUIRED',
+        });
+      }
+
+      await tx
+        .update(orders)
+        .set({
+          status: dto.status,
+          expiresAt: dto.status === 'confirmed' ? null : order.expiresAt,
+          paymentStatus:
+            dto.status === 'delivered' && order.paymentMethod === 'cod'
+              ? 'paid'
+              : order.paymentStatus,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      // Restock on cancellation (from pending/confirmed) or physical return receipt
+      if (
+        (dto.status === 'cancelled' &&
+          (order.status === 'pending' || order.status === 'confirmed')) ||
+        dto.status === 'returned'
+      ) {
+        const items = await tx
+          .select()
+          .from(orderItems)
+          .where(eq(orderItems.orderId, order.id));
+
+        for (const item of items) {
+          await tx
+            .update(productVariants)
+            .set({
+              stockQty: sql`${productVariants.stockQty} + ${item.qty}`,
+              updatedAt: now,
+            })
+            .where(eq(productVariants.id, item.variantId));
+
+          await tx.insert(stockMovements).values({
+            variantId: item.variantId,
+            delta: item.qty,
+            reason: dto.status === 'returned' ? 'return' : 'cancel',
+            refId: order.orderNumber,
+            adminId,
+            note: dto.note ?? `Order ${dto.status}`,
+          });
+        }
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: dto.status,
+        actor: 'admin',
+        actorId: adminId,
+        note: dto.note ?? null,
+      });
+    });
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async verifyBkashPayment(
+    orderId: string,
+    dto: VerifyBkashDto,
+    adminId: string,
+  ) {
+    const now = new Date();
+    await this.db.transaction(async (tx) => {
+      const [order] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .limit(1);
+      if (!order) {
+        throw new NotFoundException({
+          statusCode: 404,
+          message: 'Order not found',
+          code: 'ORDER_NOT_FOUND',
+        });
+      }
+      if (order.paymentMethod !== 'bkash_manual') {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: 'This order does not use bKash Manual payment.',
+          code: 'NOT_BKASH_MANUAL',
+        });
+      }
+
+      const nextPaymentStatus = dto.action === 'approve' ? 'paid' : 'unpaid';
+      await tx
+        .update(orders)
+        .set({
+          paymentStatus: nextPaymentStatus,
+          codAmount: dto.action === 'approve' ? 0 : order.grandTotal,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      await tx
+        .update(payments)
+        .set({
+          status: nextPaymentStatus,
+          verifiedBy: adminId,
+          verifiedAt: now,
+          rawPayload: { verifiedAction: dto.action, note: dto.note ?? null },
+          updatedAt: now,
+        })
+        .where(eq(payments.orderId, order.id));
+    });
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async markOrderAsFake(
+    orderId: string,
+    dto: MarkFakeDto,
+    adminId: string,
+  ) {
+    const now = new Date();
+    const order = await this.db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.id, orderId))
+        .limit(1);
+      if (!existing) {
+        throw new NotFoundException({
+          statusCode: 404,
+          message: 'Order not found',
+          code: 'ORDER_NOT_FOUND',
+        });
+      }
+      if (existing.status !== 'pending' && existing.status !== 'confirmed') {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `Cannot mark order in status ${existing.status} as fake.`,
+          code: 'INVALID_STATUS_TRANSITION',
+        });
+      }
+
+      const [updated] = await tx
+        .update(orders)
+        .set({
+          status: 'cancelled',
+          confirmationNote: `MARKED FAKE: ${dto.reason}`,
+          confirmationCalledAt: existing.confirmationCalledAt ?? now,
+          confirmationCalledBy: existing.confirmationCalledBy ?? adminId,
+          expiresAt: null,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, existing.id))
+        .returning();
+
+      const items = await tx
+        .select()
+        .from(orderItems)
+        .where(eq(orderItems.orderId, existing.id));
+
+      for (const item of items) {
+        await tx
+          .update(productVariants)
+          .set({
+            stockQty: sql`${productVariants.stockQty} + ${item.qty}`,
+            updatedAt: now,
+          })
+          .where(eq(productVariants.id, item.variantId));
+
+        await tx.insert(stockMovements).values({
+          variantId: item.variantId,
+          delta: item.qty,
+          reason: 'cancel',
+          refId: existing.orderNumber,
+          adminId,
+          note: `Marked fake: ${dto.reason}`,
+        });
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: existing.id,
+        fromStatus: existing.status,
+        toStatus: 'cancelled',
+        actor: 'admin',
+        actorId: adminId,
+        note: `Marked fake: ${dto.reason}`,
+      });
+
+      return updated;
+    });
+
+    if (dto.blockPhone) {
+      await this.abuseService.upsertPhoneBlock(
+        order.phoneNormalized,
+        `Marked fake on ${order.orderNumber}: ${dto.reason}`,
+        adminId,
+      );
+    }
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async bookCourier(orderId: string, adminId: string) {
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    if (order.needsReview && !order.confirmationCalledAt) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message:
+          'Flagged orders require a logged confirmation call before courier booking.',
+        code: 'CONFIRMATION_CALL_REQUIRED',
+      });
+    }
+
+    if (order.status !== 'confirmed') {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Only confirmed orders can be booked with a courier.',
+        code: 'ORDER_NOT_CONFIRMED',
+      });
+    }
+
+    if (order.consignmentId) {
+      return this.getAdminOrderById(orderId);
+    }
+
+    const snap = order.shippingSnapshot;
+    const codAmountTaka = Math.round(order.codAmount / 100);
+    const booked = await this.courierProvider.book({
+      orderNumber: order.orderNumber,
+      recipientName: snap.recipientName,
+      recipientPhone: snap.phone,
+      recipientAddress: `${snap.addressLine}, ${snap.area}, ${snap.district}`,
+      codAmountTaka,
+    });
+
+    const now = new Date();
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(orders)
+        .set({
+          status: 'shipped',
+          courierProvider: booked.provider,
+          consignmentId: booked.consignmentId,
+          trackingCode: booked.trackingCode,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: 'confirmed',
+        toStatus: 'shipped',
+        actor: 'admin',
+        actorId: adminId,
+        note: `Booked with ${booked.provider} (tracking: ${booked.trackingCode})`,
+      });
+    });
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async handleCourierWebhook(
+    provider: string,
+    authHeader: string | undefined,
+    body: CourierWebhookBodyDto,
+  ) {
+    if (provider !== 'steadfast') {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: `Unsupported courier provider: ${provider}`,
+        code: 'UNSUPPORTED_PROVIDER',
+      });
+    }
+
+    const configuredSecret = this.config.get('STEADFAST_WEBHOOK_SECRET', {
+      infer: true,
+    });
+    if (!configuredSecret || !authHeader?.startsWith('Bearer ')) {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Invalid webhook credentials',
+        code: 'INVALID_WEBHOOK_SECRET',
+      });
+    }
+
+    const providedSecret = authHeader.slice(7).trim();
+    if (
+      providedSecret.length !== configuredSecret.length ||
+      !crypto.timingSafeEqual(
+        Buffer.from(providedSecret),
+        Buffer.from(configuredSecret),
+      )
+    ) {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Invalid webhook credentials',
+        code: 'INVALID_WEBHOOK_SECRET',
+      });
+    }
+
+    const consignmentId =
+      body.consignment_id !== undefined
+        ? String(body.consignment_id)
+        : undefined;
+    const orderNumber = body.invoice?.trim();
+
+    if (!consignmentId && !orderNumber) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'consignment_id or invoice is required',
+        code: 'INVALID_WEBHOOK_PAYLOAD',
+      });
+    }
+
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(
+        consignmentId
+          ? eq(orders.consignmentId, consignmentId)
+          : eq(orders.orderNumber, orderNumber!),
+      )
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found for webhook',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const mappedStatus = this.steadfastAdapter.mapSteadfastStatus(body.status);
+    if (!mappedStatus || mappedStatus === order.status) {
+      return { ok: true, idempotent: true, status: order.status };
+    }
+
+    const now = new Date();
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(orders)
+        .set({
+          status: mappedStatus,
+          paymentStatus:
+            mappedStatus === 'delivered' && order.paymentMethod === 'cod'
+              ? 'paid'
+              : order.paymentStatus,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      // Restock ONLY when parcel is physically returned, never on courier cancel signal
+      if (mappedStatus === 'returned' && order.status !== 'returned') {
+        const items = await tx
+          .select()
+          .from(orderItems)
+          .where(eq(orderItems.orderId, order.id));
+
+        for (const item of items) {
+          await tx
+            .update(productVariants)
+            .set({
+              stockQty: sql`${productVariants.stockQty} + ${item.qty}`,
+              updatedAt: now,
+            })
+            .where(eq(productVariants.id, item.variantId));
+
+          await tx.insert(stockMovements).values({
+            variantId: item.variantId,
+            delta: item.qty,
+            reason: 'return',
+            refId: order.orderNumber,
+            note: `Courier webhook returned (${body.status})`,
+          });
+        }
+      }
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: mappedStatus,
+        actor: 'courier',
+        note: `Webhook (${provider}): ${JSON.stringify(body)}`,
+      });
+    });
+
+    return { ok: true, status: mappedStatus };
+  }
+}

@@ -5,10 +5,12 @@ import {
   HttpCode,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
+import { AbuseService } from '../abuse/abuse.service.js';
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -42,6 +44,7 @@ import { AuthService } from './auth.service.js';
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
+    private readonly abuseService: AbuseService,
     private readonly config: ConfigService<AppEnv, true>,
   ) {}
 
@@ -58,14 +61,22 @@ export class AuthController {
   @Throttle({ default: { ttl: 3_600_000, limit: 10 } })
   @Post('register')
   @HttpCode(200)
-  register(
+  async register(
     @Body(new ZodValidationPipe(registerSchema)) body: RegisterDto,
     @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const ip = getClientIp(
       req,
       this.config.get('SHOP_PROXY_SHARED_SECRET', { infer: true }),
     );
+    await this.abuseService.consumeRateBucket({
+      key: `auth:register:email:${body.email}`,
+      limit: 3,
+      windowMs: 3_600_000,
+      route: '/api/v1/auth/register',
+      res,
+    });
     return this.authService.registerCustomer(body, ip);
   }
 
@@ -83,15 +94,23 @@ export class AuthController {
   @Throttle({ default: { ttl: 3_600_000, limit: 10 } })
   @Post('resend-verification')
   @HttpCode(200)
-  resendVerification(
+  async resendVerification(
     @Body(new ZodValidationPipe(resendVerificationSchema))
     body: ResendVerificationDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
+    await this.abuseService.consumeRateBucket({
+      key: `auth:resend:email:${body.email}`,
+      limit: 3,
+      windowMs: 3_600_000,
+      route: '/api/v1/auth/resend-verification',
+      res,
+    });
     return this.authService.resendVerification(body);
   }
 
   @Public()
-  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('login')
   @HttpCode(200)
   login(@Body(new ZodValidationPipe(loginSchema)) body: LoginDto) {
@@ -125,9 +144,17 @@ export class AuthController {
   @Throttle({ default: { ttl: 3_600_000, limit: 10 } })
   @Post('forgot-password')
   @HttpCode(200)
-  forgotPassword(
+  async forgotPassword(
     @Body(new ZodValidationPipe(forgotPasswordSchema)) body: ForgotPasswordDto,
+    @Res({ passthrough: true }) res: Response,
   ) {
+    await this.abuseService.consumeRateBucket({
+      key: `auth:forgot:email:${body.email}`,
+      limit: 3,
+      windowMs: 3_600_000,
+      route: '/api/v1/auth/forgot-password',
+      res,
+    });
     return this.authService.forgotPassword(body);
   }
 
