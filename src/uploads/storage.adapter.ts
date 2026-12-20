@@ -11,15 +11,27 @@ export interface CreateSignedUploadInput {
   maxSizeBytes: number;
 }
 
+export interface DirectUploadInput {
+  fileName: string;
+  contentType: string;
+  data: Buffer;
+}
+
+export interface DirectUploadResult {
+  objectKey: string;
+  publicUrl: string;
+}
+
 /**
- * StorageAdapter abstracts object storage so Supabase Storage can be
- * swapped to Cloudflare R2 later without changing upload callers.
+ * StorageAdapter abstracts object storage so UploadThing can be
+ * swapped to Cloudflare R2 or Supabase Storage without changing callers.
  */
 export interface StorageAdapter {
-  readonly providerName: 'supabase' | 'r2';
+  readonly providerName: 'uploadthing' | 'supabase' | 'r2';
   createSignedUploadUrl(
     input: CreateSignedUploadInput,
   ): Promise<SignedUploadResult>;
+  uploadFile?(input: DirectUploadInput): Promise<DirectUploadResult>;
   deleteObject(objectKey: string): Promise<void>;
   getPublicUrl(objectKey: string): string;
 }

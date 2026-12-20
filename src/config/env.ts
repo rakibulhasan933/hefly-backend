@@ -57,7 +57,10 @@ export const envSchema = z
     TURNSTILE_ENABLED: booleanString.default(false),
     TURNSTILE_SECRET_KEY: optionalNonEmptyString,
 
-    STORAGE_PROVIDER: z.enum(['supabase', 'r2']).default('supabase'),
+    STORAGE_PROVIDER: z
+      .enum(['uploadthing', 'supabase', 'r2'])
+      .default('uploadthing'),
+    UPLOADTHING_TOKEN: optionalNonEmptyString,
     SUPABASE_URL: optionalUrl,
     SUPABASE_SERVICE_ROLE_KEY: optionalNonEmptyString,
     SUPABASE_STORAGE_BUCKET: z.string().trim().default('hefly-media'),
