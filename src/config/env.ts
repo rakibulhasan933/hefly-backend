@@ -84,6 +84,14 @@ export const envSchema = z
 
     OBSERVE_APP_KEY: optionalNonEmptyString,
     OBSERVE_APP_SECRET: optionalNonEmptyString,
+
+    AI_GATEWAY_API_KEY: optionalNonEmptyString,
+    AI_MODEL: z
+      .string()
+      .trim()
+      .min(1)
+      .default('nvidia/nemotron-3.5-lightning-free'),
+    AI_GATEWAY_BASE_URL: optionalUrl,
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production') {

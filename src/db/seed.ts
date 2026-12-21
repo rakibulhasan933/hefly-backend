@@ -119,6 +119,12 @@ async function seedCoreDefaults() {
       },
     },
     {
+      key: 'ai_assistant',
+      value: {
+        enabled: true,
+      },
+    },
+    {
       key: 'order_protection',
       value: {
         turnstileEnabled: false,
@@ -197,7 +203,14 @@ async function seedDemoCatalog() {
         sortOrder: cat.sortOrder,
         isActive: true,
       })
-      .onConflictDoNothing({ target: categories.slug });
+      .onConflictDoUpdate({
+        target: categories.slug,
+        set: {
+          isActive: true,
+          deletedAt: null,
+          updatedAt: new Date(),
+        },
+      });
   }
 
   const allCats = await db.select().from(categories);

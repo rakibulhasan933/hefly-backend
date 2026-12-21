@@ -41,6 +41,10 @@ const DEFAULT_ORDER_PROTECTION = {
   requireAdvanceForFlagged: false,
 };
 
+const DEFAULT_AI_ASSISTANT = {
+  enabled: true,
+};
+
 const PUBLIC_CACHE_TTL_MS = 30_000;
 
 @Injectable()
@@ -91,6 +95,9 @@ export class SettingsService {
     const orderProtection =
       (map.get('order_protection') as typeof DEFAULT_ORDER_PROTECTION) ??
       DEFAULT_ORDER_PROTECTION;
+    const aiAssistant =
+      (map.get('ai_assistant') as typeof DEFAULT_AI_ASSISTANT) ??
+      DEFAULT_AI_ASSISTANT;
 
     const envTurnstile = this.config.get('TURNSTILE_ENABLED', { infer: true });
     const value: PublicSettingsDto = {
@@ -100,6 +107,7 @@ export class SettingsService {
       turnstileEnabled: Boolean(
         envTurnstile && orderProtection.turnstileEnabled,
       ),
+      aiAssistantEnabled: aiAssistant.enabled ?? true,
     };
 
     this.publicCache = { value, expiresAt: now + PUBLIC_CACHE_TTL_MS };

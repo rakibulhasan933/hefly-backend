@@ -148,6 +148,7 @@ export const publicSettingsSchema = z.object({
     address: z.string(),
   }),
   turnstileEnabled: z.boolean(),
+  aiAssistantEnabled: z.boolean().default(true),
 });
 export type PublicSettingsDto = z.infer<typeof publicSettingsSchema>;
 
@@ -357,4 +358,32 @@ export const adminDashboardSnapshotSchema = z.object({
 });
 export type AdminDashboardSnapshotDto = z.infer<
   typeof adminDashboardSnapshotSchema
+>;
+
+export const aiChatMessageSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().trim().min(1).max(1000),
+});
+export type AiChatMessageDto = z.infer<typeof aiChatMessageSchema>;
+
+export const aiChatRequestSchema = z.object({
+  message: z.string().trim().min(1).max(500),
+  history: z.array(aiChatMessageSchema).max(6).optional(),
+  currentProductSlug: z.string().trim().max(180).optional(),
+});
+export type AiChatRequestDto = z.infer<typeof aiChatRequestSchema>;
+
+export const aiChatResponseSchema = z.object({
+  reply: z.string(),
+  products: z.array(productCardSchema),
+  provider: z.enum(['gateway', 'fallback']),
+});
+export type AiChatResponseDto = z.infer<typeof aiChatResponseSchema>;
+
+export const aiRecommendationsResponseSchema = z.object({
+  items: z.array(productCardSchema),
+  strategy: z.enum(['personalized', 'similar', 'trending']),
+});
+export type AiRecommendationsResponseDto = z.infer<
+  typeof aiRecommendationsResponseSchema
 >;

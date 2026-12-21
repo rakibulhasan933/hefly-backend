@@ -48,6 +48,10 @@ export const orderProtectionSettingSchema = z.object({
     .optional(),
 });
 
+export const aiAssistantSettingSchema = z.object({
+  enabled: z.boolean(),
+});
+
 export const updateSettingsSchema = z
   .object({
     delivery_charges: deliveryChargesSettingSchema.optional(),
@@ -55,6 +59,7 @@ export const updateSettingsSchema = z
     courier: courierSettingSchema.optional(),
     shop_contact: shopContactSettingSchema.optional(),
     inventory: inventorySettingSchema.optional(),
+    ai_assistant: aiAssistantSettingSchema.optional(),
     order_protection: orderProtectionSettingSchema.optional(),
   })
   .refine((val) => Object.keys(val).length > 0, {

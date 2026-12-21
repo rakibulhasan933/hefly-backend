@@ -86,7 +86,7 @@ async function main() {
     return fetch(`${baseUrl}${path}`, {
       ...init,
       headers,
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(20_000),
     });
   };
 
@@ -654,7 +654,59 @@ async function main() {
         voicesBody.some((v) => v.id === createdReviewId),
     );
 
-    // 14. Rate limit trips 429 with Retry-After header
+    // 14. AI Assistant Chat + Recommendations + AI Rate Limit
+    const aiRecsRes = await apiFetch(
+      `/ai/recommendations?productSlug=${encodeURIComponent(firstSlug)}&limit=4`,
+    );
+    const aiRecsBody = (await aiRecsRes.json()) as {
+      items?: Array<{ slug: string }>;
+      strategy?: string;
+    };
+    check(
+      'AI recommendations (grounded)',
+      aiRecsRes.status === 200 && Array.isArray(aiRecsBody.items),
+    );
+
+    const aiChatRes = await apiFetch('/ai/chat', {
+      method: 'POST',
+      clientIp: '198.51.100.77',
+      body: JSON.stringify({
+        message: 'Tell me about delivery charges and jackets in stock',
+        currentProductSlug: firstSlug,
+      }),
+    });
+    const aiChatBody = (await aiChatRes.json()) as {
+      reply?: string;
+      products?: Array<{ slug: string }>;
+      provider?: string;
+    };
+    check(
+      'AI chat (grounded English reply + products)',
+      aiChatRes.status === 200 &&
+        typeof aiChatBody.reply === 'string' &&
+        aiChatBody.reply.length > 10 &&
+        !/up\s+to\s+30%\s+off/i.test(aiChatBody.reply) &&
+        Array.isArray(aiChatBody.products) &&
+        aiChatBody.products.length > 0,
+    );
+
+    let aiTripped429 = false;
+    let aiRetryAfter = false;
+    for (let i = 0; i < 18; i++) {
+      const r = await apiFetch('/ai/chat', {
+        method: 'POST',
+        clientIp: '198.51.100.78',
+        body: JSON.stringify({ message: 'Best sellers?' }),
+      });
+      if (r.status === 429) {
+        aiTripped429 = true;
+        aiRetryAfter = Boolean(r.headers.get('retry-after'));
+        break;
+      }
+    }
+    check('AI chat rate limit trips 429 with Retry-After', aiTripped429 && aiRetryAfter);
+
+    // 15. Rate limit trips 429 with Retry-After header
     let tripped429 = false;
     let hasRetryAfter = false;
     for (let i = 0; i < 12; i++) {
