@@ -19,6 +19,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "tsx --env-file=.env src/db/seed.ts",
+    "db:clean-demo": "tsx --env-file=.env src/db/clean-demo.ts",
     "smoke": "nest build && node --env-file=.env dist/scripts/smoke.js",
     "test": "vitest run",
     "test:watch": "vitest",
