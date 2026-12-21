@@ -32,15 +32,23 @@ export function getDbClient(options?: {
     throw new Error('DATABASE_URL is required to initialize the Drizzle client.');
   }
 
-  const maxPool = Math.min(Math.max(options?.maxPool ?? 5, 1), 10);
-  const useTransactionPooler = isTransactionPoolerUrl(connectionUrl);
+  const isVercel = process.env.VERCEL === '1';
+  const defaultMax = isVercel ? 2 : 5;
+  const maxPool = Math.min(
+    Math.max(options?.maxPool ?? defaultMax, 1),
+    isVercel ? 2 : 10,
+  );
+  const disablePrepare =
+    isTransactionPoolerUrl(connectionUrl) ||
+    isVercel ||
+    process.env.DB_PREPARE === 'false';
 
   clientSingleton = postgres(connectionUrl, {
     max: maxPool,
     idle_timeout: 20,
     connect_timeout: 10,
-    // Transaction pooler (port 6543) does not support prepared statements
-    prepare: !useTransactionPooler,
+    // Transaction pooler (port 6543) and serverless environments disable prepared statements
+    prepare: !disablePrepare,
   });
 
   dbSingleton = drizzle({

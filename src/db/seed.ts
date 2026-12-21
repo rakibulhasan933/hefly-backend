@@ -125,6 +125,20 @@ async function seedCoreDefaults() {
       },
     },
     {
+      key: 'marketing',
+      value: {
+        gtmContainerId: '',
+        metaPixelId: '',
+        metaCapiAccessToken: '',
+        metaTestEventCode: '',
+        ga4MeasurementId: '',
+        googleSiteVerification: '',
+        whatsappCloudEnabled: false,
+        abandonedCartEnabled: true,
+        abandonedCartDelayMinutes: 60,
+      },
+    },
+    {
       key: 'order_protection',
       value: {
         turnstileEnabled: false,
@@ -158,9 +172,10 @@ async function seedCoreDefaults() {
     { key: 'best_sellers' as const, sortOrder: 3, isActive: true },
     { key: 'hot_deals' as const, sortOrder: 4, isActive: true },
     { key: 'trust' as const, sortOrder: 5, isActive: true },
-    { key: 'story' as const, sortOrder: 6, isActive: true },
-    { key: 'voices' as const, sortOrder: 7, isActive: true },
-    { key: 'gallery' as const, sortOrder: 8, isActive: true },
+    { key: 'collection_banner' as const, sortOrder: 6, isActive: true },
+    { key: 'story' as const, sortOrder: 7, isActive: true },
+    { key: 'voices' as const, sortOrder: 8, isActive: true },
+    { key: 'gallery' as const, sortOrder: 9, isActive: true },
   ];
 
   for (const section of defaultSections) {

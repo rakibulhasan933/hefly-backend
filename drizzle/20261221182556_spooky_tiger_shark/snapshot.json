@@ -1,0 +1,214 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "746d34ff-4872-425e-b8a0-acb10579d351",
+  "prevIds": [
+    "fba6a9f6-fbc0-4ab9-993d-9391e8537cae"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "homepage_section_key"
+      ],
+      "writes": [
+        "s|enum|public.homepage_section_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "lead_name"
+      ],
+      "writes": [
+        "s|col|public.carts.lead_name",
+        "n|col|public.carts.lead_name",
+        "e|col|public.carts.lead_name"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "lead_email"
+      ],
+      "writes": [
+        "s|col|public.carts.lead_email",
+        "n|col|public.carts.lead_email",
+        "e|col|public.carts.lead_email"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "lead_phone"
+      ],
+      "writes": [
+        "s|col|public.carts.lead_phone",
+        "n|col|public.carts.lead_phone",
+        "e|col|public.carts.lead_phone"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "marketing_consent"
+      ],
+      "writes": [
+        "s|col|public.carts.marketing_consent",
+        "n|col|public.carts.marketing_consent",
+        "e|col|public.carts.marketing_consent"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "converted_order_id"
+      ],
+      "writes": [
+        "s|col|public.carts.converted_order_id",
+        "n|col|public.carts.converted_order_id",
+        "e|col|public.carts.converted_order_id"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "lead_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "lead_email",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "lead_phone",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "marketing_consent",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "converted_order_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"homepage_section_key\"]",
+      "set": {
+        "values": [
+          "new_arrivals",
+          "categories",
+          "best_sellers",
+          "hot_deals",
+          "trust",
+          "collection_banner",
+          "story",
+          "voices",
+          "gallery"
+        ]
+      }
+    }
+  ]
+}

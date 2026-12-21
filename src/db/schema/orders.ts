@@ -81,6 +81,11 @@ export const carts = pgTable(
       onDelete: 'cascade',
     }),
     guestToken: text('guest_token').unique(),
+    leadName: text('lead_name'),
+    leadEmail: text('lead_email'),
+    leadPhone: text('lead_phone'),
+    marketingConsent: boolean('marketing_consent').notNull().default(true),
+    convertedOrderId: uuid('converted_order_id'),
     campaignSource: jsonb('campaign_source').$type<CampaignSource | null>(),
     /** Phase 2 abandoned-cart hook */
     abandonedNotifiedAt: timestamp('abandoned_notified_at', {

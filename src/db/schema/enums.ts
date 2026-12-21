@@ -80,6 +80,7 @@ export const homepageSectionKeyEnum = pgEnum('homepage_section_key', [
   'best_sellers',
   'hot_deals',
   'trust',
+  'collection_banner',
   'story',
   'voices',
   'gallery',

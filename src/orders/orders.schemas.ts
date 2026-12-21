@@ -38,6 +38,9 @@ export const createOrderSchema = z
       .min(1)
       .max(50),
     campaignSource: campaignSourceSchema.optional(),
+    guestToken: z.string().trim().max(120).optional(),
+    fbp: z.string().trim().max(180).optional(),
+    fbc: z.string().trim().max(255).optional(),
     /** Honeypot field — must remain empty */
     website: z.string().max(200).optional(),
     formToken: z.string().trim().min(5).max(256).optional(),

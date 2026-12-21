@@ -52,6 +52,19 @@ export const aiAssistantSettingSchema = z.object({
   enabled: z.boolean(),
 });
 
+export const marketingSettingSchema = z.object({
+  gtmContainerId: z.string().trim().max(40).default(''),
+  metaPixelId: z.string().trim().max(40).default(''),
+  metaCapiAccessToken: z.string().trim().max(500).optional(),
+  clearMetaCapiToken: z.boolean().optional(),
+  metaTestEventCode: z.string().trim().max(60).default(''),
+  ga4MeasurementId: z.string().trim().max(40).default(''),
+  googleSiteVerification: z.string().trim().max(120).default(''),
+  whatsappCloudEnabled: z.boolean().default(false),
+  abandonedCartEnabled: z.boolean().default(true),
+  abandonedCartDelayMinutes: z.number().int().min(5).max(10080).default(60),
+});
+
 export const updateSettingsSchema = z
   .object({
     delivery_charges: deliveryChargesSettingSchema.optional(),
@@ -60,6 +73,7 @@ export const updateSettingsSchema = z
     shop_contact: shopContactSettingSchema.optional(),
     inventory: inventorySettingSchema.optional(),
     ai_assistant: aiAssistantSettingSchema.optional(),
+    marketing: marketingSettingSchema.optional(),
     order_protection: orderProtectionSettingSchema.optional(),
   })
   .refine((val) => Object.keys(val).length > 0, {

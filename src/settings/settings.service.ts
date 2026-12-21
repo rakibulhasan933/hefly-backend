@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { eq } from 'drizzle-orm';
+import { RevalidationService } from '../common/cache/revalidation.service.js';
 import type { PublicSettingsDto } from '../common/contracts.js';
 import type { AppEnv } from '../config/env.js';
 import type { Database } from '../db/client.js';
@@ -45,6 +46,30 @@ const DEFAULT_AI_ASSISTANT = {
   enabled: true,
 };
 
+export type StoredMarketingSetting = {
+  gtmContainerId: string;
+  metaPixelId: string;
+  metaCapiAccessToken?: string;
+  metaTestEventCode: string;
+  ga4MeasurementId: string;
+  googleSiteVerification: string;
+  whatsappCloudEnabled: boolean;
+  abandonedCartEnabled: boolean;
+  abandonedCartDelayMinutes: number;
+};
+
+const DEFAULT_MARKETING_SETTING: StoredMarketingSetting = {
+  gtmContainerId: '',
+  metaPixelId: '',
+  metaCapiAccessToken: '',
+  metaTestEventCode: '',
+  ga4MeasurementId: '',
+  googleSiteVerification: '',
+  whatsappCloudEnabled: false,
+  abandonedCartEnabled: true,
+  abandonedCartDelayMinutes: 60,
+};
+
 const PUBLIC_CACHE_TTL_MS = 30_000;
 
 @Injectable()
@@ -55,6 +80,7 @@ export class SettingsService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly config: ConfigService<AppEnv, true>,
+    @Optional() private readonly revalidation?: RevalidationService,
   ) {}
 
   invalidateCache(): void {
@@ -98,6 +124,10 @@ export class SettingsService {
     const aiAssistant =
       (map.get('ai_assistant') as typeof DEFAULT_AI_ASSISTANT) ??
       DEFAULT_AI_ASSISTANT;
+    const marketing = {
+      ...DEFAULT_MARKETING_SETTING,
+      ...(map.get('marketing') as Partial<StoredMarketingSetting> | undefined),
+    };
 
     const envTurnstile = this.config.get('TURNSTILE_ENABLED', { infer: true });
     const value: PublicSettingsDto = {
@@ -108,17 +138,49 @@ export class SettingsService {
         envTurnstile && orderProtection.turnstileEnabled,
       ),
       aiAssistantEnabled: aiAssistant.enabled ?? true,
+      tracking: {
+        gtmContainerId: marketing.gtmContainerId || '',
+        metaPixelId: marketing.metaPixelId || '',
+        ga4MeasurementId: marketing.ga4MeasurementId || '',
+        googleSiteVerification: marketing.googleSiteVerification || '',
+      },
     };
 
     this.publicCache = { value, expiresAt: now + PUBLIC_CACHE_TTL_MS };
     return value;
   }
 
+  async getMarketingSettingInternal(): Promise<StoredMarketingSetting> {
+    const stored = await this.getSetting<Partial<StoredMarketingSetting>>(
+      'marketing',
+      {},
+    );
+    return {
+      ...DEFAULT_MARKETING_SETTING,
+      ...stored,
+    };
+  }
+
   async getAllSettings(): Promise<Record<string, unknown>> {
     const rows = await this.db.select().from(settings);
     const result: Record<string, unknown> = {};
     for (const row of rows) {
-      result[row.key] = row.value;
+      if (row.key === 'marketing' && row.value && typeof row.value === 'object') {
+        const raw = row.value as Partial<StoredMarketingSetting>;
+        result[row.key] = {
+          gtmContainerId: raw.gtmContainerId ?? '',
+          metaPixelId: raw.metaPixelId ?? '',
+          metaCapiAccessTokenSet: Boolean(raw.metaCapiAccessToken),
+          metaTestEventCode: raw.metaTestEventCode ?? '',
+          ga4MeasurementId: raw.ga4MeasurementId ?? '',
+          googleSiteVerification: raw.googleSiteVerification ?? '',
+          whatsappCloudEnabled: raw.whatsappCloudEnabled ?? false,
+          abandonedCartEnabled: raw.abandonedCartEnabled ?? true,
+          abandonedCartDelayMinutes: raw.abandonedCartDelayMinutes ?? 60,
+        };
+      } else {
+        result[row.key] = row.value;
+      }
     }
     return result;
   }
@@ -131,8 +193,41 @@ export class SettingsService {
       ([, v]) => v !== undefined,
     ) as Array<[string, unknown]>;
 
+    const existingMarketing =
+      patch.marketing !== undefined
+        ? await this.getMarketingSettingInternal()
+        : null;
+
     await this.db.transaction(async (tx) => {
-      for (const [key, value] of entries) {
+      for (const [key, rawValue] of entries) {
+        let value = rawValue;
+        if (key === 'marketing' && rawValue && typeof rawValue === 'object') {
+          const incoming = rawValue as Record<string, unknown>;
+          const str = (v: unknown) => (typeof v === 'string' ? v : '');
+          const incomingToken = str(incoming.metaCapiAccessToken).trim();
+          const clearToken = incoming.clearMetaCapiToken === true;
+          const nextToken = clearToken
+            ? ''
+            : incomingToken || existingMarketing?.metaCapiAccessToken || '';
+
+          value = {
+            gtmContainerId: str(incoming.gtmContainerId),
+            metaPixelId: str(incoming.metaPixelId),
+            metaCapiAccessToken: nextToken,
+            metaTestEventCode: str(incoming.metaTestEventCode),
+            ga4MeasurementId: str(incoming.ga4MeasurementId),
+            googleSiteVerification: str(incoming.googleSiteVerification),
+            whatsappCloudEnabled: Boolean(incoming.whatsappCloudEnabled),
+            abandonedCartEnabled:
+              incoming.abandonedCartEnabled !== undefined
+                ? Boolean(incoming.abandonedCartEnabled)
+                : true,
+            abandonedCartDelayMinutes: Number(
+              incoming.abandonedCartDelayMinutes ?? 60,
+            ),
+          } satisfies StoredMarketingSetting;
+        }
+
         await tx
           .insert(settings)
           .values({
@@ -153,6 +248,7 @@ export class SettingsService {
     });
 
     this.invalidateCache();
+    this.revalidation?.revalidateShop(['/', '/shop', '/cart', '/checkout']);
     return this.getAllSettings();
   }
 }

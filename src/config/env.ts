@@ -39,6 +39,7 @@ export const envSchema = z
       postgresUrlSchema.optional(),
     ),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(10).default(5),
+    DB_PREPARE: booleanString.optional(),
 
     CORS_ALLOWED_ORIGINS: z
       .string()
@@ -77,7 +78,10 @@ export const envSchema = z
     STEADFAST_WEBHOOK_SECRET: optionalNonEmptyString,
 
     SMTP_HOST: optionalNonEmptyString,
-    SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+    SMTP_PORT: z.preprocess(
+      (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+      z.coerce.number().int().min(1).max(65535).optional(),
+    ),
     SMTP_USER: optionalNonEmptyString,
     SMTP_PASS: optionalNonEmptyString,
     SMTP_FROM: optionalNonEmptyString,
@@ -92,6 +96,13 @@ export const envSchema = z
       .min(1)
       .default('nvidia/nemotron-3.5-lightning-free'),
     AI_GATEWAY_BASE_URL: optionalUrl,
+
+    REVALIDATE_SECRET: optionalNonEmptyString,
+    CRON_SECRET: optionalNonEmptyString,
+
+    WHATSAPP_CLOUD_ACCESS_TOKEN: optionalNonEmptyString,
+    WHATSAPP_PHONE_NUMBER_ID: optionalNonEmptyString,
+    WHATSAPP_TEMPLATE_LANG: z.string().trim().min(1).default('en_US'),
   })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production') {

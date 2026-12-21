@@ -5,6 +5,7 @@
  * prints PASS/FAIL per item, and cleans up all synthetic test rows in `finally`.
  */
 import 'dotenv/config';
+process.env.CRON_SECRET ||= 'smoke-cron-secret-test';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { eq, inArray } from 'drizzle-orm';
@@ -15,12 +16,17 @@ import { sha256Hex, signFormTimestamp } from '../common/utils/security.js';
 import { closeDbClient, getDbClient } from '../db/client.js';
 import {
   blocklist,
+  campaignEvents,
+  carts,
   coupons,
   customers,
   emailVerificationTokens,
+  homepageSections,
+  notificationLog,
   orders,
   productVariants,
   reviews,
+  settings,
   stockMovements,
 } from '../db/schema/index.js';
 
@@ -67,6 +73,11 @@ async function main() {
   let createdBlocklistId: string | null = null;
   let targetVariantId: string | null = null;
   let initialVariantStock = 0;
+  let originalMarketingRow: unknown = null;
+  let originalTrustSection: typeof homepageSections.$inferSelect | null = null;
+  const createdCartIds: string[] = [];
+  const createdEventIds: string[] = [];
+  const createdNotifRecipients: string[] = [];
 
   const apiFetch = async (
     path: string,
@@ -706,6 +717,267 @@ async function main() {
     }
     check('AI chat rate limit trips 429 with Retry-After', aiTripped429 && aiRetryAfter);
 
+    // 14b. Step 9 Marketing settings masking + public tracking non-leakage
+    const [existingMkSetting] = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'marketing'))
+      .limit(1);
+    originalMarketingRow = existingMkSetting?.value ?? null;
+
+    const mkSaveRes = await apiFetch('/admin/settings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: JSON.stringify({
+        marketing: {
+          gtmContainerId: 'GTM-SMOKE12',
+          metaPixelId: '987654321098',
+          metaCapiAccessToken: 'smoke-secret-capi-token-999',
+          metaTestEventCode: 'TEST_SMOKE',
+          ga4MeasurementId: 'G-SMOKE1234',
+          googleSiteVerification: 'smoke-gsc-verify',
+          whatsappCloudEnabled: false,
+          abandonedCartEnabled: true,
+          abandonedCartDelayMinutes: 60,
+        },
+      }),
+    });
+    const mkSaveBody = (await mkSaveRes.json()) as {
+      marketing?: {
+        gtmContainerId?: string;
+        metaCapiAccessToken?: string;
+        metaCapiAccessTokenSet?: boolean;
+      };
+    };
+    const pubSettingsRes = await apiFetch('/settings/public');
+    const pubSettingsText = await pubSettingsRes.text();
+    const pubSettingsJson = JSON.parse(pubSettingsText) as {
+      tracking?: {
+        gtmContainerId?: string;
+        metaPixelId?: string;
+        ga4MeasurementId?: string;
+        googleSiteVerification?: string;
+      };
+    };
+    check(
+      'Marketing settings mask CAPI token & never leak publicly',
+      mkSaveRes.status === 200 &&
+        mkSaveBody.marketing?.metaCapiAccessTokenSet === true &&
+        !mkSaveBody.marketing?.metaCapiAccessToken &&
+        pubSettingsRes.status === 200 &&
+        pubSettingsJson.tracking?.gtmContainerId === 'GTM-SMOKE12' &&
+        !pubSettingsText.includes('smoke-secret-capi-token-999') &&
+        !pubSettingsText.includes('metaCapiAccessToken'),
+    );
+
+    // 14c. CAPI Purchase event deduplication (eventId = orderNumber) & ViewContent
+    const vcEventId = `smoke-vc-${runSuffix}`;
+    createdEventIds.push(vcEventId);
+    const vcRes = await apiFetch('/marketing/events', {
+      method: 'POST',
+      clientIp: '198.51.100.80',
+      body: JSON.stringify({
+        eventName: 'ViewContent',
+        eventId: vcEventId,
+        contentIds: ['prod-1'],
+        valuePaisa: 499000,
+      }),
+    });
+    const vcDupRes = await apiFetch('/marketing/events', {
+      method: 'POST',
+      clientIp: '198.51.100.80',
+      body: JSON.stringify({
+        eventName: 'ViewContent',
+        eventId: vcEventId,
+        contentIds: ['prod-1'],
+        valuePaisa: 499000,
+      }),
+    });
+    const vcDupBody = (await vcDupRes.json()) as { deduplicated?: boolean };
+
+    if (order1Body.orderNumber) createdEventIds.push(order1Body.orderNumber);
+    const [purchaseEvt] = await db
+      .select()
+      .from(campaignEvents)
+      .where(eq(campaignEvents.eventId, order1Body.orderNumber))
+      .limit(1);
+
+    check(
+      'CAPI Purchase dedup (eventId=HF-...) & ViewContent dedup',
+      vcRes.status === 200 &&
+        vcDupRes.status === 200 &&
+        vcDupBody.deduplicated === true &&
+        Boolean(purchaseEvt && purchaseEvt.eventName === 'Purchase'),
+    );
+
+    // 14d. WhatsApp template notification log on order confirm + ship
+    const waTarget = `+88${testPhone1}`;
+    createdNotifRecipients.push(waTarget);
+    const waRows = await db
+      .select()
+      .from(notificationLog)
+      .where(eq(notificationLog.recipient, waTarget));
+    check(
+      'WhatsApp notifications logged on confirm & ship',
+      waRows.some((r) => r.channel === 'whatsapp' && r.template === 'hefly_order_confirmed') &&
+        waRows.some((r) => r.channel === 'whatsapp' && r.template === 'hefly_order_shipped'),
+    );
+
+    // 14e. Abandoned cart capture lead -> stale trigger -> stop on order
+    const smokeGuestToken = `smoke-guest-${runSuffix}`;
+    const smokeLeadPhone = `01599${String(Math.floor(100000 + Math.random() * 899999))}`;
+    createdNotifRecipients.push(`+88${smokeLeadPhone}`);
+    const leadRes = await apiFetch('/cart/capture-lead', {
+      method: 'POST',
+      body: JSON.stringify({
+        guestToken: smokeGuestToken,
+        name: 'Smoke Abandoned',
+        phone: smokeLeadPhone,
+        marketingConsent: true,
+        items: [{ variantId: targetVariantId, qty: 1 }],
+      }),
+    });
+    const leadBody = (await leadRes.json()) as { cartId?: string };
+    if (leadBody.cartId) {
+      createdCartIds.push(leadBody.cartId);
+      createdEventIds.push(`abandoned-${leadBody.cartId}`);
+    }
+    const runAbandonedRes = await apiFetch(
+      '/admin/marketing/abandoned-carts/run?delayMinutes=0',
+      { method: 'POST', token: adminToken },
+    );
+    const runAbandonedBody = (await runAbandonedRes.json()) as {
+      processedCount?: number;
+    };
+    const [abandonedCartRow] = leadBody.cartId
+      ? await db
+          .select()
+          .from(carts)
+          .where(eq(carts.id, leadBody.cartId))
+          .limit(1)
+      : [];
+
+    // Now convert the cart by placing an order with same guestToken (use unused phone + validFormToken)
+    const convOrderRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.81',
+      headers: { 'Idempotency-Key': `smoke-conv-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Smoke Converted Buyer',
+        phone: smokeLeadPhone,
+        addressLine: 'House 5 Road 2 Gulshan 1',
+        area: 'Gulshan',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        guestToken: smokeGuestToken,
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    const convOrderBody = (await convOrderRes.json()) as {
+      id?: string;
+      orderNumber?: string;
+    };
+    if (convOrderBody.id) createdOrderIds.push(convOrderBody.id);
+    if (convOrderBody.orderNumber) {
+      createdOrderNumbers.push(convOrderBody.orderNumber);
+      createdEventIds.push(convOrderBody.orderNumber);
+    }
+    const [convertedCartRow] = leadBody.cartId
+      ? await db
+          .select()
+          .from(carts)
+          .where(eq(carts.id, leadBody.cartId))
+          .limit(1)
+      : [];
+
+    check(
+      'Abandoned cart lead capture -> reminder -> converted on order',
+      leadRes.status === 200 &&
+        runAbandonedRes.status === 200 &&
+        (runAbandonedBody.processedCount ?? 0) >= 1 &&
+        Boolean(abandonedCartRow?.abandonedNotifiedAt) &&
+        convOrderRes.status === 201 &&
+        Boolean(convertedCartRow?.convertedOrderId === convOrderBody.id),
+    );
+
+    // 14f. Homepage section config CMS update
+    const [trustRow] = await db
+      .select()
+      .from(homepageSections)
+      .where(eq(homepageSections.key, 'trust'))
+      .limit(1);
+    originalTrustSection = trustRow ?? null;
+
+    const allSectionsRes = await apiFetch('/admin/homepage-sections', {
+      token: adminToken,
+    });
+    const allSections = (await allSectionsRes.json()) as Array<{
+      key: string;
+      sortOrder: number;
+      isActive: boolean;
+      config: Record<string, unknown>;
+    }>;
+    const patchedSections = allSections.map((s) =>
+      s.key === 'trust'
+        ? {
+            ...s,
+            config: {
+              items: [{ icon: 'banknote', label: 'Smoke COD Verified' }],
+            },
+          }
+        : s,
+    );
+    const secPatchRes = await apiFetch('/admin/homepage-sections', {
+      method: 'PATCH',
+      token: adminToken,
+      body: JSON.stringify({ sections: patchedSections }),
+    });
+    const secPatchBody = (await secPatchRes.json()) as Array<{
+      key: string;
+      config: { items?: Array<{ label: string }> };
+    }>;
+    const updatedTrust = secPatchBody.find((s) => s.key === 'trust');
+    check(
+      'Homepage section config update',
+      secPatchRes.status === 200 &&
+        updatedTrust?.config?.items?.[0]?.label === 'Smoke COD Verified',
+    );
+
+    // 14f. Vercel cron endpoints (401 without valid CRON_SECRET, 200 with valid Bearer)
+    const cronExpireUnauth = await apiFetch('/cron/expire-pending');
+    const cronAbandonUnauth = await apiFetch('/cron/abandoned-carts');
+    const cronExpireBad = await apiFetch('/cron/expire-pending', {
+      headers: { Authorization: 'Bearer wrong-secret' },
+    });
+    const cronExpireOk = await apiFetch('/cron/expire-pending', {
+      headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+    });
+    const cronAbandonOk = await apiFetch('/cron/abandoned-carts', {
+      headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+    });
+    check(
+      'Vercel cron endpoints enforce CRON_SECRET (401/200)',
+      cronExpireUnauth.status === 401 &&
+        cronAbandonUnauth.status === 401 &&
+        cronExpireBad.status === 401 &&
+        cronExpireOk.status === 200 &&
+        cronAbandonOk.status === 200,
+    );
+
+    // 14g. Vercel serverless handler responds 200 on GET /api/v1/health
+    const { default: vercelHandler } = await import('../vercel.js');
+    const httpMod = await import('node:http');
+    const vServer = httpMod.createServer((req, res) => {
+      void vercelHandler(req, res);
+    });
+    await new Promise<void>((resolve) => vServer.listen(0, '127.0.0.1', resolve));
+    const vAddr = vServer.address() as { port: number };
+    const vHealthRes = await fetch(`http://127.0.0.1:${vAddr.port}/api/v1/health`);
+    vServer.close();
+    check('Vercel serverless handler GET /api/v1/health (200)', vHealthRes.status === 200);
+
     // 15. Rate limit trips 429 with Retry-After header
     let tripped429 = false;
     let hasRetryAfter = false;
@@ -762,6 +1034,35 @@ async function main() {
         .update(productVariants)
         .set({ stockQty: initialVariantStock })
         .where(eq(productVariants.id, targetVariantId));
+    }
+    if (createdEventIds.length > 0) {
+      await db
+        .delete(campaignEvents)
+        .where(inArray(campaignEvents.eventId, createdEventIds));
+    }
+    if (createdCartIds.length > 0) {
+      await db.delete(carts).where(inArray(carts.id, createdCartIds));
+    }
+    if (createdNotifRecipients.length > 0) {
+      await db
+        .delete(notificationLog)
+        .where(inArray(notificationLog.recipient, createdNotifRecipients));
+    }
+    if (originalMarketingRow !== null) {
+      await db
+        .update(settings)
+        .set({ value: originalMarketingRow })
+        .where(eq(settings.key, 'marketing'));
+    }
+    if (originalTrustSection) {
+      await db
+        .update(homepageSections)
+        .set({
+          sortOrder: originalTrustSection.sortOrder,
+          isActive: originalTrustSection.isActive,
+          config: originalTrustSection.config,
+        })
+        .where(eq(homepageSections.key, 'trust'));
     }
 
     await app.close();

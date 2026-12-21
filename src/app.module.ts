@@ -9,6 +9,7 @@ import { AiModule } from './ai/ai.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CartModule } from './cart/cart.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
+import { RevalidationModule } from './common/cache/revalidation.module.js';
 import { GlobalHttpExceptionFilter } from './common/filters/http-exception.filter.js';
 import { HeflyThrottlerGuard } from './common/guards/hefly-throttler.guard.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
@@ -17,9 +18,11 @@ import { validateEnv } from './config/env.js';
 import { ContentModule } from './content/content.module.js';
 import { CouponsModule } from './coupons/coupons.module.js';
 import { CourierModule } from './courier/courier.module.js';
+import { CronModule } from './cron/cron.module.js';
 import { CustomersModule } from './customers/customers.module.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthModule } from './health/health.module.js';
+import { MarketingModule } from './marketing/marketing.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { OrdersModule } from './orders/orders.module.js';
 import { ReportsModule } from './reports/reports.module.js';
@@ -43,8 +46,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       envFilePath: ['.env'],
       validate: validateEnv,
     }),
-    ScheduleModule.forRoot(),
+    ...(process.env.VERCEL === '1' ? [] : [ScheduleModule.forRoot()]),
     DatabaseModule,
+    RevalidationModule,
     ThrottlerModule.forRoot({
       throttlers: [
         {
@@ -70,6 +74,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ReturnsModule,
     ReportsModule,
     AiModule,
+    MarketingModule,
+    CronModule,
   ],
   providers: [
     {

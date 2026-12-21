@@ -37,8 +37,8 @@ const signedUploadSchema = z.object({
     .number()
     .int()
     .min(1)
-    .max(5 * 1024 * 1024)
-    .default(5 * 1024 * 1024),
+    .max(4 * 1024 * 1024)
+    .default(4 * 1024 * 1024),
 });
 type SignedUploadDto = z.infer<typeof signedUploadSchema>;
 
@@ -103,10 +103,10 @@ export class UploadsController {
       ? body.dataBase64.split(',')[1] ?? ''
       : body.dataBase64;
     const buffer = Buffer.from(base64Payload, 'base64');
-    if (buffer.byteLength === 0 || buffer.byteLength > 5 * 1024 * 1024) {
+    if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
       throw new BadRequestException({
         statusCode: 400,
-        message: 'Image must be between 1 byte and 5 MB',
+        message: 'Image must be between 1 byte and 4 MB',
         code: 'INVALID_IMAGE_SIZE',
       });
     }

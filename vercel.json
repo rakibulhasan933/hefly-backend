@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "builds": [
+    {
+      "src": "api/index.ts",
+      "use": "@vercel/node"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "/api/index.ts"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/v1/cron/expire-pending",
+      "schedule": "0 3 * * *"
+    },
+    {
+      "path": "/api/v1/cron/abandoned-carts",
+      "schedule": "30 3 * * *"
+    }
+  ]
+}

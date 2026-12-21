@@ -53,6 +53,7 @@ export class OrdersController {
       dto: body,
       idempotencyKey,
       clientIp,
+      userAgent: req.header('user-agent') || undefined,
       user,
       res,
     });

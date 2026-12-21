@@ -67,11 +67,67 @@ export const HOMEPAGE_SECTION_KEYS = [
   'best_sellers',
   'hot_deals',
   'trust',
+  'collection_banner',
   'story',
   'voices',
   'gallery',
 ] as const;
 export type HomepageSectionKey = (typeof HOMEPAGE_SECTION_KEYS)[number];
+
+export const TRUST_ICON_KEYS = [
+  'banknote',
+  'refresh_cw',
+  'truck',
+  'phone',
+  'shield_check',
+  'sparkles',
+] as const;
+export type TrustIconKey = (typeof TRUST_ICON_KEYS)[number];
+
+export const collectionBannerConfigSchema = z.object({
+  headline: z.string().trim().max(120).optional(),
+  imageUrl: z.string().trim().max(500).optional(),
+  ctaLabel: z.string().trim().max(60).optional(),
+  ctaLink: z.string().trim().max(300).optional(),
+});
+export type CollectionBannerConfig = z.infer<typeof collectionBannerConfigSchema>;
+
+export const storyStatSchema = z.object({
+  label: z.string().trim().min(1).max(40),
+  value: z.string().trim().min(1).max(40),
+});
+
+export const storyConfigSchema = z.object({
+  heading: z.string().trim().max(120).optional(),
+  caption: z.string().trim().max(240).optional(),
+  imageUrl: z.string().trim().max(500).optional(),
+  ctaLabel: z.string().trim().max(60).optional(),
+  ctaLink: z.string().trim().max(300).optional(),
+  stats: z.array(storyStatSchema).max(3).optional(),
+});
+export type StoryConfig = z.infer<typeof storyConfigSchema>;
+
+export const trustItemSchema = z.object({
+  icon: z.enum(TRUST_ICON_KEYS),
+  label: z.string().trim().min(1).max(60),
+});
+
+export const trustSectionConfigSchema = z.object({
+  items: z.array(trustItemSchema).max(4).optional(),
+});
+export type TrustSectionConfig = z.infer<typeof trustSectionConfigSchema>;
+
+export const galleryItemSchema = z.object({
+  imageUrl: z.string().trim().min(1).max(500),
+  alt: z.string().trim().max(120).optional(),
+  productSlug: z.string().trim().max(180).optional(),
+});
+
+export const galleryConfigSchema = z.object({
+  heading: z.string().trim().max(80).optional(),
+  items: z.array(galleryItemSchema).max(8).optional(),
+});
+export type GalleryConfig = z.infer<typeof galleryConfigSchema>;
 
 export const COURIER_PROVIDERS = ['steadfast', 'pathao', 'redx'] as const;
 export type CourierProviderName = (typeof COURIER_PROVIDERS)[number];
@@ -149,6 +205,19 @@ export const publicSettingsSchema = z.object({
   }),
   turnstileEnabled: z.boolean(),
   aiAssistantEnabled: z.boolean().default(true),
+  tracking: z
+    .object({
+      gtmContainerId: z.string(),
+      metaPixelId: z.string(),
+      ga4MeasurementId: z.string(),
+      googleSiteVerification: z.string(),
+    })
+    .default({
+      gtmContainerId: '',
+      metaPixelId: '',
+      ga4MeasurementId: '',
+      googleSiteVerification: '',
+    }),
 });
 export type PublicSettingsDto = z.infer<typeof publicSettingsSchema>;
 
@@ -387,3 +456,47 @@ export const aiRecommendationsResponseSchema = z.object({
 export type AiRecommendationsResponseDto = z.infer<
   typeof aiRecommendationsResponseSchema
 >;
+
+export const MARKETING_FUNNEL_EVENTS = [
+  'ViewContent',
+  'AddToCart',
+  'InitiateCheckout',
+  'Purchase',
+] as const;
+export type MarketingFunnelEvent = (typeof MARKETING_FUNNEL_EVENTS)[number];
+
+export const marketingBrowserEventSchema = z.object({
+  eventName: z.enum(['ViewContent', 'AddToCart', 'InitiateCheckout']),
+  eventId: z.string().trim().min(6).max(120),
+  eventSourceUrl: z.string().trim().max(500).optional(),
+  fbp: z.string().trim().max(180).optional(),
+  fbc: z.string().trim().max(255).optional(),
+  email: z.string().trim().email().max(180).optional(),
+  phone: z.string().trim().max(30).optional(),
+  currency: z.string().trim().max(10).default('BDT'),
+  valuePaisa: z.number().int().nonnegative().optional(),
+  contentIds: z.array(z.string().trim().max(120)).max(50).optional(),
+  contentName: z.string().trim().max(200).optional(),
+  numItems: z.number().int().nonnegative().max(200).optional(),
+});
+export type MarketingBrowserEventDto = z.infer<
+  typeof marketingBrowserEventSchema
+>;
+
+export const cartLeadCaptureSchema = z.object({
+  guestToken: z.string().trim().min(8).max(120).optional(),
+  name: z.string().trim().max(120).optional(),
+  email: z.string().trim().email().max(180).optional(),
+  phone: z.string().trim().max(30).optional(),
+  marketingConsent: z.boolean().default(true),
+  campaignSource: campaignSourceSchema.optional(),
+  items: z
+    .array(
+      z.object({
+        variantId: z.string().uuid(),
+        qty: z.number().int().min(1).max(50),
+      }),
+    )
+    .max(50),
+});
+export type CartLeadCaptureDto = z.infer<typeof cartLeadCaptureSchema>;

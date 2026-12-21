@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { RevalidationService } from './revalidation.service.js';
 
 /**
  * Lightweight in-memory TTL cache for public homepage payload.
@@ -9,6 +10,10 @@ import { Injectable } from '@nestjs/common';
 export class HomeCacheService {
   private entry: { data: unknown; expiresAt: number } | null = null;
   private readonly ttlMs = 30_000;
+
+  constructor(
+    @Optional() private readonly revalidation?: RevalidationService,
+  ) {}
 
   get<T>(): T | null {
     if (!this.entry) return null;
@@ -25,5 +30,6 @@ export class HomeCacheService {
 
   invalidate(): void {
     this.entry = null;
+    this.revalidation?.revalidateShop(['/', '/shop']);
   }
 }

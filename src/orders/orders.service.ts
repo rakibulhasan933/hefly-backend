@@ -48,6 +48,8 @@ import {
   stockMovements,
 } from '../db/schema/index.js';
 import { SettingsService } from '../settings/settings.service.js';
+import { MarketingService } from '../marketing/marketing.service.js';
+import { NotificationsService } from '../notifications/notifications.service.js';
 import type {
   AdminOrdersQueryDto,
   ConfirmCallDto,
@@ -86,12 +88,15 @@ export class OrdersService {
     @Inject(COURIER_PROVIDER)
     private readonly courierProvider: CourierProvider,
     private readonly steadfastAdapter: SteadfastCourierAdapter,
+    private readonly marketingService: MarketingService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async createOrder(params: {
     dto: CreateOrderDto;
     idempotencyKey: string | undefined;
     clientIp: string;
+    userAgent?: string;
     user?: AuthenticatedUser;
     res?: Response;
   }) {
@@ -365,9 +370,9 @@ export class OrdersService {
       params.user?.type === 'customer' ? params.user.id : null;
 
     // 10. Atomic DB transaction: conditional stock decrement + order + items + payment + history
-    let createdOrderId: string;
+    let createdOrder: { orderId: string; customerId: string | null };
     try {
-      createdOrderId = await this.db.transaction(async (tx) => {
+      createdOrder = await this.db.transaction(async (tx) => {
         for (const item of preparedItems) {
           const [decremented] = await tx
             .update(productVariants)
@@ -511,7 +516,10 @@ export class OrdersService {
             : 'Order placed with Cash on Delivery',
         });
 
-        return order.id;
+        return {
+          orderId: order.id,
+          customerId: resolvedCustomerId ?? null,
+        };
       });
     } catch (error) {
       if (isPgUniqueViolation(error)) {
@@ -533,7 +541,50 @@ export class OrdersService {
       throw error;
     }
 
-    return this.formatPublicOrderConfirmation(createdOrderId);
+    const confirmation = await this.formatPublicOrderConfirmation(
+      createdOrder.orderId,
+    );
+
+    try {
+      await this.marketingService.markCartConverted({
+        orderId: confirmation.id,
+        customerId: createdOrder.customerId,
+        guestToken: dto.guestToken ?? null,
+        phoneNormalized,
+      });
+
+      const shopUrl = (
+        this.config.get('SHOP_URL', { infer: true }) || ''
+      ).replace(/\/+$/, '');
+
+      await this.marketingService.dispatchCapiEvent({
+        eventName: 'Purchase',
+        eventId: confirmation.orderNumber,
+        orderId: confirmation.id,
+        eventSourceUrl: shopUrl
+          ? `${shopUrl}/order-success?order=${encodeURIComponent(confirmation.orderNumber)}`
+          : undefined,
+        clientIp: params.clientIp,
+        userAgent: params.userAgent,
+        fbp: dto.fbp,
+        fbc: dto.fbc,
+        email: dto.email ?? null,
+        phone: phoneNormalized,
+        valuePaisa: confirmation.grandTotal,
+        contentIds: confirmation.items.map((i) => i.productId),
+        numItems: confirmation.items.reduce((acc, i) => acc + i.qty, 0),
+      });
+
+      await this.notificationsService.notifyAdminOrderAlert({
+        orderNumber: confirmation.orderNumber,
+        grandTotal: confirmation.grandTotal,
+        paymentMethod: confirmation.paymentMethod,
+      });
+    } catch {
+      // Do not fail completed checkout on marketing/notification dispatch
+    }
+
+    return confirmation;
   }
 
   private async formatPublicOrderConfirmation(orderId: string) {
@@ -747,7 +798,7 @@ export class OrdersService {
     adminId: string,
   ) {
     const now = new Date();
-    await this.db.transaction(async (tx) => {
+    const outcome = await this.db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -788,7 +839,23 @@ export class OrdersService {
           note: `Confirmed after call: ${dto.note}`,
         });
       }
+
+      return {
+        becameConfirmed: nextStatus === 'confirmed' && nextStatus !== order.status,
+        orderNumber: order.orderNumber,
+        phoneNormalized: order.phoneNormalized,
+        grandTotal: order.grandTotal,
+        recipientName: order.shippingSnapshot.recipientName,
+      };
     });
+
+    if (outcome.becameConfirmed) {
+      try {
+        await this.notificationsService.notifyOrderConfirmedWhatsApp(outcome);
+      } catch {
+        // Non-fatal
+      }
+    }
 
     return this.getAdminOrderById(orderId);
   }
@@ -800,7 +867,7 @@ export class OrdersService {
   ) {
     const now = new Date();
 
-    await this.db.transaction(async (tx) => {
+    const transition = await this.db.transaction(async (tx) => {
       const [order] = await tx
         .select()
         .from(orders)
@@ -815,7 +882,7 @@ export class OrdersService {
         });
       }
 
-      if (order.status === dto.status) return;
+      if (order.status === dto.status) return null;
 
       const allowed = VALID_TRANSITIONS[order.status] ?? [];
       if (!allowed.includes(dto.status)) {
@@ -891,7 +958,31 @@ export class OrdersService {
         actorId: adminId,
         note: dto.note ?? null,
       });
+
+      return {
+        toStatus: dto.status,
+        orderNumber: order.orderNumber,
+        phoneNormalized: order.phoneNormalized,
+        grandTotal: order.grandTotal,
+        recipientName: order.shippingSnapshot.recipientName,
+      };
     });
+
+    if (transition) {
+      try {
+        if (transition.toStatus === 'confirmed') {
+          await this.notificationsService.notifyOrderConfirmedWhatsApp(
+            transition,
+          );
+        } else if (transition.toStatus === 'delivered') {
+          await this.notificationsService.notifyOrderDeliveredWhatsApp(
+            transition,
+          );
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
 
     return this.getAdminOrderById(orderId);
   }
@@ -1103,6 +1194,17 @@ export class OrdersService {
         note: `Booked with ${booked.provider} (tracking: ${booked.trackingCode})`,
       });
     });
+
+    try {
+      await this.notificationsService.notifyOrderShippedWhatsApp({
+        orderNumber: order.orderNumber,
+        phoneNormalized: order.phoneNormalized,
+        trackingCode: booked.trackingCode,
+        recipientName: snap.recipientName,
+      });
+    } catch {
+      // Non-fatal
+    }
 
     return this.getAdminOrderById(orderId);
   }
