@@ -3,7 +3,7 @@ import {
   Get,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
+import { SkipThrottle } from '../common/guards/hefly-throttler.guard.js';
 import { sql } from 'drizzle-orm';
 import type { HealthResponse } from '../common/contracts.js';
 import { Public } from '../common/decorators/public.decorator.js';

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { Throttle } from '../common/guards/hefly-throttler.guard.js';
 import {
   CurrentUser,
   type AuthenticatedUser,

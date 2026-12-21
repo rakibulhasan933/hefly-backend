@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Query, Req } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Throttle } from '@nestjs/throttler';
+import { Throttle } from '../common/guards/hefly-throttler.guard.js';
 import type { Request } from 'express';
 import {
   CurrentUser,

@@ -2,6 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "framework": "nestjs",
+  "buildCommand": "pnpm build",
+  "installCommand": "pnpm install --prod=false",
   "builds": [
     {
       "src": "api/index.ts",

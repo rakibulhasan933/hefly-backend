@@ -12,6 +12,7 @@ import { eq, inArray } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import type { Server } from 'node:http';
 import { AppModule } from '../app.module.js';
+import { closeCachedHandler } from '../vercel.js';
 import { sha256Hex, signFormTimestamp } from '../common/utils/security.js';
 import { closeDbClient, getDbClient } from '../db/client.js';
 import {
@@ -1066,6 +1067,7 @@ async function main() {
     }
 
     await app.close();
+    await closeCachedHandler();
     await closeDbClient();
   }
 }

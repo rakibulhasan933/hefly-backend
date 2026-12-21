@@ -3,7 +3,6 @@ import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { createObserveModule } from '@nestjs/observe';
 import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerModule } from '@nestjs/throttler';
 import { AbuseModule } from './abuse/abuse.module.js';
 import { AiModule } from './ai/ai.module.js';
 import { AuthModule } from './auth/auth.module.js';
@@ -49,14 +48,6 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ...(process.env.VERCEL === '1' ? [] : [ScheduleModule.forRoot()]),
     DatabaseModule,
     RevalidationModule,
-    ThrottlerModule.forRoot({
-      throttlers: [
-        {
-          ttl: 60_000,
-          limit: 120,
-        },
-      ],
-    }),
     HealthModule,
     SettingsModule,
     AbuseModule,

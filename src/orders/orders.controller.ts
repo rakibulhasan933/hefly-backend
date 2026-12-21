@@ -9,7 +9,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Throttle } from '@nestjs/throttler';
+import { Throttle } from '../common/guards/hefly-throttler.guard.js';
 import type { Request, Response } from 'express';
 import {
   CurrentUser,
