@@ -15,8 +15,8 @@ import {
   CurrentUser,
   type AuthenticatedUser,
 } from '../common/decorators/current-user.decorator.js';
-import { OptionalAuth } from '../common/decorators/optional-auth.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
+import { RequireUserType } from '../common/decorators/roles.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import { getClientIp } from '../common/utils/security.js';
 import type { AppEnv } from '../config/env.js';
@@ -35,7 +35,7 @@ export class OrdersController {
     private readonly config: ConfigService<AppEnv, true>,
   ) {}
 
-  @OptionalAuth()
+  @RequireUserType('customer')
   @Throttle({ default: { ttl: 3_600_000, limit: 15 } })
   @Post()
   createOrder(
@@ -43,7 +43,7 @@ export class OrdersController {
     @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @CurrentUser() user?: AuthenticatedUser,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
     const clientIp = getClientIp(
       req,

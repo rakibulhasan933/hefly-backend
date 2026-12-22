@@ -145,8 +145,28 @@ export class CouponsService {
     };
   }
 
-  async listAdminCoupons() {
-    return this.db.select().from(coupons).orderBy(desc(coupons.createdAt));
+  async listAdminCoupons(page = 1, limit = 20) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const [[{ total }], items] = await Promise.all([
+      this.db.select({ total: sql<number>`count(*)::int` }).from(coupons),
+      this.db
+        .select()
+        .from(coupons)
+        .orderBy(desc(coupons.createdAt))
+        .limit(safeLimit)
+        .offset((safePage - 1) * safeLimit),
+    ]);
+
+    return {
+      items,
+      meta: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / safeLimit),
+      },
+    };
   }
 
   async createCoupon(dto: CreateCouponDto) {

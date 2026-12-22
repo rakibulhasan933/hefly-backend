@@ -101,6 +101,13 @@ export class OrdersService {
     res?: Response;
   }) {
     const route = '/api/v1/orders';
+    if (!params.user || params.user.type !== 'customer') {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Please sign in to your account before placing an order.',
+        code: 'AUTH_REQUIRED',
+      });
+    }
     const idempotencyKey = params.idempotencyKey?.trim();
     if (!idempotencyKey || idempotencyKey.length < 8) {
       throw new BadRequestException({

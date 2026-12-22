@@ -25,6 +25,18 @@ const runAbandonedQuerySchema = z.object({
   delayMinutes: z.coerce.number().int().min(0).max(10080).optional(),
 });
 
+const marketingPageQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+const marketingOverviewQuerySchema = z.object({
+  sourcesPage: z.coerce.number().int().min(1).default(1),
+  sourcesLimit: z.coerce.number().int().min(1).max(100).default(20),
+  eventsPage: z.coerce.number().int().min(1).default(1),
+  eventsLimit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
 @Controller()
 export class MarketingController {
   constructor(
@@ -58,15 +70,24 @@ export class MarketingController {
   @RequireUserType('admin')
   @RequireAdminRoles('owner', 'manager')
   @Get('admin/marketing/overview')
-  getOverview() {
-    return this.marketingService.getAdminOverview();
+  getOverview(
+    @Query(new ZodValidationPipe(marketingOverviewQuerySchema))
+    query: z.infer<typeof marketingOverviewQuerySchema>,
+  ) {
+    return this.marketingService.getAdminOverview(query);
   }
 
   @RequireUserType('admin')
   @RequireAdminRoles('owner', 'manager')
   @Get('admin/marketing/abandoned-carts')
-  listAbandonedCarts() {
-    return this.marketingService.listAdminAbandonedCarts();
+  listAbandonedCarts(
+    @Query(new ZodValidationPipe(marketingPageQuerySchema))
+    query: z.infer<typeof marketingPageQuerySchema>,
+  ) {
+    return this.marketingService.listAdminAbandonedCarts(
+      query.page,
+      query.limit,
+    );
   }
 
   @RequireUserType('admin')
@@ -83,7 +104,13 @@ export class MarketingController {
   @RequireUserType('admin')
   @RequireAdminRoles('owner', 'manager')
   @Get('admin/marketing/notifications')
-  listNotifications() {
-    return this.marketingService.listAdminNotifications();
+  listNotifications(
+    @Query(new ZodValidationPipe(marketingPageQuerySchema))
+    query: z.infer<typeof marketingPageQuerySchema>,
+  ) {
+    return this.marketingService.listAdminNotifications(
+      query.page,
+      query.limit,
+    );
   }
 }

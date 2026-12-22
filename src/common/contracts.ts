@@ -230,6 +230,7 @@ export const productCardSchema = z.object({
   discountPercent: z.number().int().min(0).max(100),
   primaryImageUrl: z.string().nullable(),
   primaryImageAlt: z.string(),
+  secondaryImageUrl: z.string().nullable().optional(),
   isNewArrival: z.boolean(),
   isBestSeller: z.boolean(),
   isHotDeal: z.boolean(),

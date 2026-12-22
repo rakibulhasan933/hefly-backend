@@ -9,6 +9,7 @@ process.env.CRON_SECRET ||= 'smoke-cron-secret-test';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { eq, inArray } from 'drizzle-orm';
+import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import type { Server } from 'node:http';
 import { AppModule } from '../app.module.js';
@@ -16,6 +17,7 @@ import { closeCachedHandler } from '../vercel.js';
 import { sha256Hex, signFormTimestamp } from '../common/utils/security.js';
 import { closeDbClient, getDbClient } from '../db/client.js';
 import {
+  adminUsers,
   blocklist,
   campaignEvents,
   carts,
@@ -69,12 +71,14 @@ async function main() {
   const createdOrderIds: string[] = [];
   const createdOrderNumbers: string[] = [];
   let createdCustomerId: string | null = null;
+  let createdSmokeAdminId: string | null = null;
   let createdCouponId: string | null = null;
   let createdReviewId: string | null = null;
   let createdBlocklistId: string | null = null;
   let targetVariantId: string | null = null;
   let initialVariantStock = 0;
   let originalMarketingRow: unknown = null;
+  let originalPaymentMethodsRow: unknown = null;
   let originalTrustSection: typeof homepageSections.$inferSelect | null = null;
   const createdCartIds: string[] = [];
   const createdEventIds: string[] = [];
@@ -160,10 +164,24 @@ async function main() {
     check('Product detail & variants', detailRes.status === 200);
 
     // 3. Admin Auth
-    const adminEmail = process.env.SEED_OWNER_EMAIL;
-    const adminPassword = process.env.SEED_OWNER_PASSWORD;
+    let adminEmail = process.env.SEED_OWNER_EMAIL?.trim();
+    let adminPassword = process.env.SEED_OWNER_PASSWORD?.trim();
     if (!adminEmail || !adminPassword) {
-      throw new Error('SEED_OWNER_EMAIL and SEED_OWNER_PASSWORD must be set');
+      adminEmail = `smoke-owner-${runSuffix}@hefly.example`;
+      adminPassword = `SmokeOwner!${runSuffix}99`;
+      const hash = await bcrypt.hash(adminPassword, 10);
+      const [insertedAdmin] = await db
+        .insert(adminUsers)
+        .values({
+          name: 'Smoke Owner',
+          email: adminEmail,
+          phone: `+88017${String(Math.floor(10000000 + Math.random() * 89999999))}`,
+          passwordHash: hash,
+          role: 'owner',
+          isActive: true,
+        })
+        .returning({ id: adminUsers.id });
+      createdSmokeAdminId = insertedAdmin?.id ?? null;
     }
     const adminLoginRes = await apiFetch('/admin/auth/login', {
       method: 'POST',
@@ -270,12 +288,31 @@ async function main() {
       couponValRes.status === 200 && couponValBody.discountTotalPaisa === 5000,
     );
 
-    // 6. §13.5 Invisible checks: honeypot & too-fast formToken
+    // 6. §13.5 Account-only checkout + invisible checks: honeypot & too-fast formToken
     const validFormToken = signFormTimestamp(formSecret, Date.now() - 5000);
     const fastFormToken = signFormTimestamp(formSecret, Date.now() - 400);
 
+    const unauthOrderRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.4',
+      headers: { 'Idempotency-Key': `smoke-unauth-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Unauth Buyer',
+        phone: testPhone1,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: validFormToken,
+      }),
+    });
+    check('Unauthenticated POST /orders rejected (401)', unauthOrderRes.status === 401);
+
     const honeypotRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.4',
       headers: { 'Idempotency-Key': `smoke-hp-${runSuffix}` },
       body: JSON.stringify({
@@ -295,6 +332,7 @@ async function main() {
 
     const fastRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.4',
       headers: { 'Idempotency-Key': `smoke-fast-${runSuffix}` },
       body: JSON.stringify({
@@ -326,6 +364,7 @@ async function main() {
 
     const blockedOrderRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.5',
       headers: { 'Idempotency-Key': `smoke-blk-${runSuffix}` },
       body: JSON.stringify({
@@ -446,10 +485,40 @@ async function main() {
         missingText === mismatchText,
     );
 
-    // 9. bKash Manual + duplicate txn ID rejection
+    // 9. bKash Manual + duplicate txn ID rejection (ensure bkashManualEnabled=true temporarily if disabled)
+    const [existingPmSetting] = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'payment_methods'))
+      .limit(1);
+    const pmVal = (existingPmSetting?.value ?? {}) as {
+      codEnabled?: boolean;
+      bkashManualEnabled?: boolean;
+      onlineEnabled?: boolean;
+      bkashNumber?: string;
+      bkashInstructions?: string;
+    };
+    if (!pmVal.bkashManualEnabled) {
+      originalPaymentMethodsRow = existingPmSetting?.value ?? null;
+      await apiFetch('/admin/settings', {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({
+          payment_methods: {
+            codEnabled: pmVal.codEnabled ?? true,
+            bkashManualEnabled: true,
+            onlineEnabled: pmVal.onlineEnabled ?? false,
+            bkashNumber: pmVal.bkashNumber || '01700-000000 (DEMO)',
+            bkashInstructions: pmVal.bkashInstructions || 'Send Money via bKash.',
+          },
+        }),
+      });
+    }
+
     const bkashTxn = `TXN${runSuffix.toUpperCase()}`;
     const bkash1Res = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.12',
       headers: { 'Idempotency-Key': `smoke-bk1-${runSuffix}` },
       body: JSON.stringify({
@@ -475,6 +544,7 @@ async function main() {
 
     const bkashDupRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.13',
       headers: { 'Idempotency-Key': `smoke-bk2-${runSuffix}` },
       body: JSON.stringify({
@@ -490,11 +560,15 @@ async function main() {
         formToken: validFormToken,
       }),
     });
+    const bkashDupText = await bkashDupRes.text();
     check(
       'bKash manual + duplicate txn rejected (409)',
       bkash1Res.status === 201 &&
         bkash1Body.paymentStatus === 'pending_verification' &&
         bkashDupRes.status === 409,
+      bkashDupRes.status !== 409 || bkash1Res.status !== 201
+        ? `bkash1=${bkash1Res.status}:${bkash1Body.paymentStatus}, dup=${bkashDupRes.status}:${bkashDupText}`
+        : undefined,
     );
 
     // Confirm bkash1 so testPhone2 has 0 open pending orders, then test mark-fake restock + 4th order 429
@@ -507,6 +581,7 @@ async function main() {
     // 10. Needs-review gate: place a flagged order (high value >= ৳8,000 -> +20, plus force needsReview)
     const ordFlagRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.14',
       headers: { 'Idempotency-Key': `smoke-flag-${runSuffix}` },
       body: JSON.stringify({
@@ -563,6 +638,7 @@ async function main() {
     // 11. 4th order from same phone within 1h rejected (testPhone2 now has 2 prior orders in 1h: bkash1 + ordFlag)
     const ord3Res = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.15',
       headers: { 'Idempotency-Key': `smoke-p3-${runSuffix}` },
       body: JSON.stringify({
@@ -586,6 +662,7 @@ async function main() {
 
     const ord4Res = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.16',
       headers: { 'Idempotency-Key': `smoke-p4-${runSuffix}` },
       body: JSON.stringify({
@@ -861,6 +938,7 @@ async function main() {
     // Now convert the cart by placing an order with same guestToken (use unused phone + validFormToken)
     const convOrderRes = await apiFetch('/orders', {
       method: 'POST',
+      token: customerToken,
       clientIp: '198.51.100.81',
       headers: { 'Idempotency-Key': `smoke-conv-${runSuffix}` },
       body: JSON.stringify({
@@ -979,6 +1057,40 @@ async function main() {
     vServer.close();
     check('Vercel serverless handler GET /api/v1/health (200)', vHealthRes.status === 200);
 
+    // 14h. Pagination checks (coupons & marketing notifications)
+    const [couponsPagRes, mktNotifPagRes, mktOvPagRes] = await Promise.all([
+      apiFetch('/admin/coupons?page=1&limit=5', { token: adminToken }),
+      apiFetch('/admin/marketing/notifications?page=1&limit=5', { token: adminToken }),
+      apiFetch('/admin/marketing/overview?sourcesPage=1&sourcesLimit=5&eventsPage=1&eventsLimit=5', {
+        token: adminToken,
+      }),
+    ]);
+    const couponsPagBody = (await couponsPagRes.json()) as {
+      items?: unknown[];
+      meta?: { page?: number; limit?: number; total?: number };
+    };
+    const mktNotifPagBody = (await mktNotifPagRes.json()) as {
+      items?: unknown[];
+      meta?: { page?: number; limit?: number; total?: number };
+    };
+    const mktOvPagBody = (await mktOvPagRes.json()) as {
+      sources?: unknown[];
+      sourcesMeta?: { page?: number; limit?: number };
+      eventsMeta?: { page?: number; limit?: number };
+    };
+    check(
+      'Pagination metadata on coupons & marketing endpoints',
+      couponsPagRes.status === 200 &&
+        Array.isArray(couponsPagBody.items) &&
+        couponsPagBody.meta?.page === 1 &&
+        mktNotifPagRes.status === 200 &&
+        Array.isArray(mktNotifPagBody.items) &&
+        mktNotifPagBody.meta?.page === 1 &&
+        mktOvPagRes.status === 200 &&
+        Boolean(mktOvPagBody.sourcesMeta) &&
+        Boolean(mktOvPagBody.eventsMeta),
+    );
+
     // 15. Rate limit trips 429 with Retry-After header
     let tripped429 = false;
     let hasRetryAfter = false;
@@ -1030,6 +1142,11 @@ async function main() {
         .delete(customers)
         .where(eq(customers.id, createdCustomerId));
     }
+    if (createdSmokeAdminId) {
+      await db
+        .delete(adminUsers)
+        .where(eq(adminUsers.id, createdSmokeAdminId));
+    }
     if (targetVariantId) {
       await db
         .update(productVariants)
@@ -1054,6 +1171,12 @@ async function main() {
         .update(settings)
         .set({ value: originalMarketingRow })
         .where(eq(settings.key, 'marketing'));
+    }
+    if (originalPaymentMethodsRow !== null) {
+      await db
+        .update(settings)
+        .set({ value: originalPaymentMethodsRow })
+        .where(eq(settings.key, 'payment_methods'));
     }
     if (originalTrustSection) {
       await db

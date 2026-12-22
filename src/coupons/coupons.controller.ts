@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { Throttle } from '../common/guards/hefly-throttler.guard.js';
 import { z } from 'zod';
@@ -27,6 +28,10 @@ import {
 import { CouponsService } from './coupons.service.js';
 
 const uuidSchema = z.string().uuid();
+const listCouponsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
 @Controller()
 export class CouponsController {
@@ -45,8 +50,11 @@ export class CouponsController {
   @RequireUserType('admin')
   @RequireAdminRoles('owner', 'manager')
   @Get('admin/coupons')
-  listAdminCoupons() {
-    return this.couponsService.listAdminCoupons();
+  listAdminCoupons(
+    @Query(new ZodValidationPipe(listCouponsQuerySchema))
+    query: z.infer<typeof listCouponsQuerySchema>,
+  ) {
+    return this.couponsService.listAdminCoupons(query.page, query.limit);
   }
 
   @RequireUserType('admin')

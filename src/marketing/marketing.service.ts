@@ -532,7 +532,17 @@ export class MarketingService {
     return { processedCount, skipped: false };
   }
 
-  async getAdminOverview() {
+  async getAdminOverview(params?: {
+    sourcesPage?: number;
+    sourcesLimit?: number;
+    eventsPage?: number;
+    eventsLimit?: number;
+  }) {
+    const sourcesPage = Math.max(1, params?.sourcesPage ?? 1);
+    const sourcesLimit = Math.min(Math.max(1, params?.sourcesLimit ?? 20), 100);
+    const eventsPage = Math.max(1, params?.eventsPage ?? 1);
+    const eventsLimit = Math.min(Math.max(1, params?.eventsLimit ?? 20), 100);
+
     const orderRows = await this.db
       .select({
         campaignSource: orders.campaignSource,
@@ -575,52 +585,100 @@ export class MarketingService {
       bucketMap.set(key, prev);
     }
 
-    const recentEvents = await this.db
-      .select({
-        id: campaignEvents.id,
-        eventName: campaignEvents.eventName,
-        eventId: campaignEvents.eventId,
-        orderId: campaignEvents.orderId,
-        cartId: campaignEvents.cartId,
-        channel: campaignEvents.channel,
-        status: campaignEvents.status,
-        payload: campaignEvents.payload,
-        createdAt: campaignEvents.createdAt,
-      })
-      .from(campaignEvents)
-      .orderBy(desc(campaignEvents.createdAt))
-      .limit(40);
+    const sortedSources = Array.from(bucketMap.values()).sort(
+      (a, b) => b.revenuePaisa - a.revenuePaisa,
+    );
+    const sourcesTotal = sortedSources.length;
+    const sources = sortedSources.slice(
+      (sourcesPage - 1) * sourcesLimit,
+      sourcesPage * sourcesLimit,
+    );
+
+    const [[{ eventsTotal }], recentEvents] = await Promise.all([
+      this.db
+        .select({ eventsTotal: sql<number>`count(*)::int` })
+        .from(campaignEvents),
+      this.db
+        .select({
+          id: campaignEvents.id,
+          eventName: campaignEvents.eventName,
+          eventId: campaignEvents.eventId,
+          orderId: campaignEvents.orderId,
+          cartId: campaignEvents.cartId,
+          channel: campaignEvents.channel,
+          status: campaignEvents.status,
+          payload: campaignEvents.payload,
+          createdAt: campaignEvents.createdAt,
+        })
+        .from(campaignEvents)
+        .orderBy(desc(campaignEvents.createdAt))
+        .limit(eventsLimit)
+        .offset((eventsPage - 1) * eventsLimit),
+    ]);
 
     return {
-      sources: Array.from(bucketMap.values()).sort(
-        (a, b) => b.revenuePaisa - a.revenuePaisa,
-      ),
+      sources,
+      sourcesMeta: {
+        page: sourcesPage,
+        limit: sourcesLimit,
+        total: sourcesTotal,
+        totalPages:
+          sourcesTotal === 0 ? 0 : Math.ceil(sourcesTotal / sourcesLimit),
+      },
       recentEvents,
+      eventsMeta: {
+        page: eventsPage,
+        limit: eventsLimit,
+        total: eventsTotal,
+        totalPages:
+          eventsTotal === 0 ? 0 : Math.ceil(eventsTotal / eventsLimit),
+      },
     };
   }
 
-  async listAdminAbandonedCarts() {
-    const cartRows = await this.db
-      .select({
-        id: carts.id,
-        customerId: carts.customerId,
-        customerName: customers.name,
-        leadName: carts.leadName,
-        leadEmail: carts.leadEmail,
-        leadPhone: carts.leadPhone,
-        customerEmail: customers.email,
-        customerPhone: customers.phone,
-        marketingConsent: carts.marketingConsent,
-        abandonedNotifiedAt: carts.abandonedNotifiedAt,
-        updatedAt: carts.updatedAt,
-      })
-      .from(carts)
-      .leftJoin(customers, eq(carts.customerId, customers.id))
-      .where(isNull(carts.convertedOrderId))
-      .orderBy(desc(carts.updatedAt))
-      .limit(50);
+  async listAdminAbandonedCarts(page = 1, limit = 20) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+    const whereClause = and(
+      isNull(carts.convertedOrderId),
+      sql`exists (select 1 from ${cartItems} where ${cartItems.cartId} = ${carts.id})`,
+    );
 
-    if (cartRows.length === 0) return [];
+    const [[{ total }], cartRows] = await Promise.all([
+      this.db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(carts)
+        .where(whereClause),
+      this.db
+        .select({
+          id: carts.id,
+          customerId: carts.customerId,
+          customerName: customers.name,
+          leadName: carts.leadName,
+          leadEmail: carts.leadEmail,
+          leadPhone: carts.leadPhone,
+          customerEmail: customers.email,
+          customerPhone: customers.phone,
+          marketingConsent: carts.marketingConsent,
+          abandonedNotifiedAt: carts.abandonedNotifiedAt,
+          updatedAt: carts.updatedAt,
+        })
+        .from(carts)
+        .leftJoin(customers, eq(carts.customerId, customers.id))
+        .where(whereClause)
+        .orderBy(desc(carts.updatedAt))
+        .limit(safeLimit)
+        .offset((safePage - 1) * safeLimit),
+    ]);
+
+    const emptyMeta = {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / safeLimit),
+    };
+    if (cartRows.length === 0) return { items: [], meta: emptyMeta };
+
     const ids = cartRows.map((c) => c.id);
     const aggRows = await this.db
       .select({
@@ -633,40 +691,59 @@ export class MarketingService {
       .groupBy(cartItems.cartId);
     const aggMap = new Map(aggRows.map((a) => [a.cartId, a]));
 
-    return cartRows
-      .filter((c) => (aggMap.get(c.id)?.itemCount ?? 0) > 0)
-      .map((c) => {
-        const agg = aggMap.get(c.id)!;
-        return {
-          id: c.id,
-          customerId: c.customerId,
-          customerName: c.leadName ?? c.customerName ?? null,
-          contactEmail: c.leadEmail ?? c.customerEmail ?? null,
-          contactPhone: c.leadPhone ?? c.customerPhone ?? null,
-          marketingConsent: c.marketingConsent,
-          itemCount: agg.itemCount,
-          subtotalPaisa: agg.subtotalPaisa,
-          abandonedNotifiedAt: c.abandonedNotifiedAt,
-          updatedAt: c.updatedAt,
-        };
-      });
+    const items = cartRows.map((c) => {
+      const agg = aggMap.get(c.id);
+      return {
+        id: c.id,
+        customerId: c.customerId,
+        customerName: c.leadName ?? c.customerName ?? null,
+        contactEmail: c.leadEmail ?? c.customerEmail ?? null,
+        contactPhone: c.leadPhone ?? c.customerPhone ?? null,
+        marketingConsent: c.marketingConsent,
+        itemCount: agg?.itemCount ?? 0,
+        subtotalPaisa: agg?.subtotalPaisa ?? 0,
+        abandonedNotifiedAt: c.abandonedNotifiedAt,
+        updatedAt: c.updatedAt,
+      };
+    });
+
+    return { items, meta: emptyMeta };
   }
 
-  async listAdminNotifications() {
-    return this.db
-      .select({
-        id: notificationLog.id,
-        channel: notificationLog.channel,
-        template: notificationLog.template,
-        recipient: notificationLog.recipient,
-        status: notificationLog.status,
-        errorMessage: notificationLog.errorMessage,
-        payload: notificationLog.payload,
-        sentAt: notificationLog.sentAt,
-        createdAt: notificationLog.createdAt,
-      })
-      .from(notificationLog)
-      .orderBy(desc(notificationLog.createdAt))
-      .limit(50);
+  async listAdminNotifications(page = 1, limit = 20) {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(Math.max(1, limit), 100);
+
+    const [[{ total }], items] = await Promise.all([
+      this.db
+        .select({ total: sql<number>`count(*)::int` })
+        .from(notificationLog),
+      this.db
+        .select({
+          id: notificationLog.id,
+          channel: notificationLog.channel,
+          template: notificationLog.template,
+          recipient: notificationLog.recipient,
+          status: notificationLog.status,
+          errorMessage: notificationLog.errorMessage,
+          payload: notificationLog.payload,
+          sentAt: notificationLog.sentAt,
+          createdAt: notificationLog.createdAt,
+        })
+        .from(notificationLog)
+        .orderBy(desc(notificationLog.createdAt))
+        .limit(safeLimit)
+        .offset((safePage - 1) * safeLimit),
+    ]);
+
+    return {
+      items,
+      meta: {
+        page: safePage,
+        limit: safeLimit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / safeLimit),
+      },
+    };
   }
 }

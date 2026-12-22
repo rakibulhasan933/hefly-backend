@@ -54,6 +54,7 @@ export type ProductCardDto = {
   discountPercent: number;
   primaryImageUrl: string | null;
   primaryImageAlt: string;
+  secondaryImageUrl: string | null;
   isNewArrival: boolean;
   isBestSeller: boolean;
   isHotDeal: boolean;
@@ -115,9 +116,16 @@ export class CatalogService {
     ]);
 
     const primaryImgMap = new Map<string, { url: string; alt: string }>();
+    const secondaryImgMap = new Map<string, string>();
     for (const img of imageRows) {
-      if (!primaryImgMap.has(img.productId)) {
+      const existingPrimary = primaryImgMap.get(img.productId);
+      if (!existingPrimary) {
         primaryImgMap.set(img.productId, { url: img.url, alt: img.alt });
+      } else if (
+        !secondaryImgMap.has(img.productId) &&
+        img.url !== existingPrimary.url
+      ) {
+        secondaryImgMap.set(img.productId, img.url);
       }
     }
 
@@ -140,6 +148,7 @@ export class CatalogService {
         ),
         primaryImageUrl: img?.url ?? null,
         primaryImageAlt: img?.alt || p.name,
+        secondaryImageUrl: secondaryImgMap.get(p.id) ?? null,
         isNewArrival: p.isNewArrival,
         isBestSeller: p.isBestSeller,
         isHotDeal: p.isHotDeal,
