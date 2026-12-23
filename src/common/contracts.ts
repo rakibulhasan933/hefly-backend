@@ -151,6 +151,13 @@ export function normalizeBdPhone(input: string): string {
   return `+88${local}`;
 }
 
+export function isValidBdPhone(input: string): boolean {
+  const digits = input.replace(/[^\d+]/g, '');
+  if (!BD_PHONE_REGEX.test(digits)) return false;
+  const local = digits.replace(/^\+?88/, '');
+  return /^01[3-9]\d{8}$/.test(local);
+}
+
 /** Format integer paisa (৳1 = 100 paisa) into BDT display string (e.g. ৳1,290). */
 export function formatBdtPaisa(paisa: number): string {
   const taka = Math.round(paisa / 100);
@@ -338,9 +345,28 @@ export const orderConfirmationSchema = z.object({
   deliveryZone: z.enum(DELIVERY_ZONES),
   needsReview: z.boolean(),
   createdAt: z.string(),
+  receiptToken: z.string().optional(),
   items: z.array(orderItemSnapshotSchema),
 });
 export type OrderConfirmationDto = z.infer<typeof orderConfirmationSchema>;
+
+export const orderReceiptSchema = z.object({
+  orderNumber: z.string(),
+  status: z.enum(ORDER_STATUSES),
+  subtotal: z.number().int().nonnegative(),
+  deliveryCharge: z.number().int().nonnegative(),
+  discountTotal: z.number().int().nonnegative(),
+  grandTotal: z.number().int().nonnegative(),
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  paymentStatus: z.enum(PAYMENT_STATUSES),
+  deliveryZone: z.enum(DELIVERY_ZONES),
+  shippingName: z.string(),
+  maskedPhone: z.string(),
+  shippingAddress: z.string(),
+  createdAt: z.string(),
+  items: z.array(orderItemSnapshotSchema),
+});
+export type OrderReceiptDto = z.infer<typeof orderReceiptSchema>;
 
 export const trackOrderResponseSchema = z.object({
   orderNumber: z.string(),

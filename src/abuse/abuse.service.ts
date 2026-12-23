@@ -32,7 +32,7 @@ import {
   hashIp,
   isPgUniqueViolation,
   sha256Hex,
-  verifyFormTimestamp,
+  verifyCheckoutToken,
 } from '../common/utils/security.js';
 import type { AppEnv } from '../config/env.js';
 import type { Database } from '../db/client.js';
@@ -94,6 +94,7 @@ export class AbuseService {
     string,
     { count: number; lockedUntil: number | null; lastAttemptAt: number }
   >();
+  private readonly usedCheckoutNonces = new Map<string, number>();
 
   constructor(
     @InjectDb() private readonly db: Database,
@@ -248,14 +249,15 @@ export class AbuseService {
     route: string,
   ): Promise<void> {
     const publicSettings = await this.settingsService.getPublicSettings();
-    if (!publicSettings.turnstileEnabled) return;
+    const envEnabled = this.config.get('TURNSTILE_ENABLED', { infer: true });
+    if (!envEnabled && !publicSettings.turnstileEnabled) return;
 
     const secret = this.config.get('TURNSTILE_SECRET_KEY', { infer: true });
     if (!secret || !token) {
       await this.logSecurityEvent('turnstile_failed', clientIp, route);
       throw new BadRequestException({
         statusCode: 400,
-        message: 'Verification check failed. Please try again.',
+        message: 'Security verification failed. Please try again.',
         code: 'TURNSTILE_FAILED',
       });
     }
@@ -277,7 +279,7 @@ export class AbuseService {
       await this.logSecurityEvent('turnstile_failed', clientIp, route);
       throw new BadRequestException({
         statusCode: 400,
-        message: 'Verification check failed. Please try again.',
+        message: 'Security verification failed. Please try again.',
         code: 'TURNSTILE_FAILED',
       });
     }
@@ -285,12 +287,16 @@ export class AbuseService {
 
   async verifyFormAntiBotChecks(params: {
     honeypot?: string;
+    companyWebsite?: string;
     formToken?: string;
     turnstileToken?: string;
     clientIp: string;
     route: string;
   }): Promise<void> {
-    if (params.honeypot && params.honeypot.trim().length > 0) {
+    if (
+      (params.honeypot && params.honeypot.trim().length > 0) ||
+      (params.companyWebsite && params.companyWebsite.trim().length > 0)
+    ) {
       await this.logSecurityEvent(
         'honeypot',
         this.computeIpHash(params.clientIp),
@@ -303,22 +309,51 @@ export class AbuseService {
       });
     }
 
-    if (
-      !params.formToken ||
-      !verifyFormTimestamp(this.getFormSecret(), params.formToken, 3000)
-    ) {
+    const isProd =
+      this.config.get('NODE_ENV', { infer: true }) === 'production';
+    const bypassMinAge =
+      !isProd &&
+      this.config.get('CHECKOUT_MIN_AGE_BYPASS', { infer: true }) === true;
+    const minAgeMs = bypassMinAge ? 0 : 2000;
+
+    const now = Date.now();
+    if (this.usedCheckoutNonces.size > 2000) {
+      for (const [k, exp] of this.usedCheckoutNonces.entries()) {
+        if (exp <= now) this.usedCheckoutNonces.delete(k);
+      }
+    }
+
+    const verified = params.formToken
+      ? verifyCheckoutToken(
+          this.getFormSecret(),
+          params.formToken,
+          minAgeMs,
+          30 * 60 * 1000,
+        )
+      : { valid: false, reason: 'missing' };
+
+    const nonceUsed =
+      verified.nonce !== undefined &&
+      (this.usedCheckoutNonces.get(verified.nonce) ?? 0) > now;
+
+    if (!verified.valid || !verified.nonce || nonceUsed) {
       await this.logSecurityEvent(
         'order_rejected',
         this.computeIpHash(params.clientIp),
         params.route,
-        { reason: 'invalid_or_fast_form_token' },
+        { reason: nonceUsed ? 'nonce_replayed' : verified.reason },
       );
       throw new BadRequestException({
         statusCode: 400,
-        message: 'Please wait a moment before submitting your order.',
+        message:
+          verified.reason === 'too_fast'
+            ? 'Please wait a moment before submitting your order.'
+            : 'Checkout security token expired. Please refresh and try again.',
         code: 'FORM_TOO_FAST',
       });
     }
+
+    this.usedCheckoutNonces.set(verified.nonce, now + 30 * 60 * 1000);
 
     await this.verifyTurnstileIfEnabled(
       params.turnstileToken,

@@ -57,6 +57,7 @@ export const envSchema = z
 
     TURNSTILE_ENABLED: booleanString.default(false),
     TURNSTILE_SECRET_KEY: optionalNonEmptyString,
+    CHECKOUT_MIN_AGE_BYPASS: booleanString.default(false),
 
     STORAGE_PROVIDER: z
       .enum(['uploadthing', 'supabase', 'r2'])

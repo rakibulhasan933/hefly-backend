@@ -27,7 +27,11 @@ import {
   type OrderStatus,
 } from '../common/contracts.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
-import { isPgUniqueViolation } from '../common/utils/security.js';
+import {
+  isPgUniqueViolation,
+  signOrderReceiptToken,
+  verifyOrderReceiptToken,
+} from '../common/utils/security.js';
 import type { AppEnv } from '../config/env.js';
 import type { CourierProvider } from '../courier/courier.adapter.js';
 import { COURIER_PROVIDER } from '../courier/courier.module.js';
@@ -101,13 +105,6 @@ export class OrdersService {
     res?: Response;
   }) {
     const route = '/api/v1/orders';
-    if (!params.user || params.user.type !== 'customer') {
-      throw new UnauthorizedException({
-        statusCode: 401,
-        message: 'Please sign in to your account before placing an order.',
-        code: 'AUTH_REQUIRED',
-      });
-    }
     const idempotencyKey = params.idempotencyKey?.trim();
     if (!idempotencyKey || idempotencyKey.length < 8) {
       throw new BadRequestException({
@@ -142,9 +139,10 @@ export class OrdersService {
       });
     }
 
-    // 2. Invisible checks (honeypot, signed form-start timestamp, Turnstile)
+    // 2. Invisible checks (honeypot, signed form-start timestamp + nonce, Turnstile)
     await this.abuseService.verifyFormAntiBotChecks({
       honeypot: dto.website,
+      companyWebsite: dto.companyWebsite,
       formToken: dto.formToken,
       turnstileToken: dto.turnstileToken,
       clientIp: params.clientIp,
@@ -356,6 +354,30 @@ export class OrdersService {
     }
 
     const grandTotal = Math.max(0, subtotal + deliveryCharge - discountTotal);
+
+    // 8b. 5-minute duplicate cooldown: block identical phone + same total within 5 minutes
+    const duplicateCutoff = new Date(Date.now() - 5 * 60_000);
+    const [recentDuplicate] = await this.db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(
+        and(
+          eq(orders.phoneNormalized, phoneNormalized),
+          eq(orders.grandTotal, grandTotal),
+          sql`${orders.status} <> 'cancelled'`,
+          gte(orders.createdAt, duplicateCutoff),
+        ),
+      )
+      .limit(1);
+
+    if (recentDuplicate) {
+      throw new ConflictException({
+        statusCode: 409,
+        message:
+          'A matching order was just placed with this phone number. Please wait 5 minutes before ordering again.',
+        code: 'DUPLICATE_ORDER_COOLDOWN',
+      });
+    }
 
     // 9. COD risk scoring + open pending hoarding cap (§13.3)
     const risk = await this.abuseService.assessCodRisk({
@@ -614,6 +636,11 @@ export class OrdersService {
       .from(orderItems)
       .where(eq(orderItems.orderId, order.id));
 
+    const receiptToken = signOrderReceiptToken(
+      this.abuseService.getFormSecret(),
+      order.orderNumber,
+    );
+
     return {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -626,6 +653,76 @@ export class OrdersService {
       paymentStatus: order.paymentStatus,
       deliveryZone: order.deliveryZone,
       needsReview: order.needsReview,
+      createdAt: order.createdAt.toISOString(),
+      receiptToken,
+      items,
+    };
+  }
+
+  private maskPhone(phoneNormalized: string): string {
+    const clean = phoneNormalized.trim();
+    if (clean.length <= 7) return '****';
+    return `${clean.slice(0, 6)}****${clean.slice(-3)}`;
+  }
+
+  async getSignedOrderReceipt(orderNumberRaw: string, receiptToken: string) {
+    const orderNumber = orderNumberRaw.trim().toUpperCase();
+    const valid = verifyOrderReceiptToken(
+      this.abuseService.getFormSecret(),
+      receiptToken.trim(),
+      orderNumber,
+    );
+    if (!valid) {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Invalid or expired order receipt link.',
+        code: 'INVALID_RECEIPT_TOKEN',
+      });
+    }
+
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.orderNumber, orderNumber))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order receipt not found.',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const items = await this.db
+      .select({
+        id: orderItems.id,
+        productId: orderItems.productId,
+        variantId: orderItems.variantId,
+        nameSnapshot: orderItems.nameSnapshot,
+        size: orderItems.size,
+        colour: orderItems.colour,
+        unitPrice: orderItems.unitPrice,
+        qty: orderItems.qty,
+        lineTotal: orderItems.lineTotal,
+        imageUrlSnapshot: orderItems.imageUrlSnapshot,
+      })
+      .from(orderItems)
+      .where(eq(orderItems.orderId, order.id));
+
+    return {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      subtotal: order.subtotal,
+      deliveryCharge: order.deliveryCharge,
+      discountTotal: order.discountTotal,
+      grandTotal: order.grandTotal,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      deliveryZone: order.deliveryZone,
+      shippingName: order.shippingSnapshot.recipientName,
+      maskedPhone: this.maskPhone(order.phoneNormalized),
+      shippingAddress: `${order.shippingSnapshot.addressLine}, ${order.shippingSnapshot.area}, ${order.shippingSnapshot.district}`,
       createdAt: order.createdAt.toISOString(),
       items,
     };

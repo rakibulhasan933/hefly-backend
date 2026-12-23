@@ -63,6 +63,97 @@ export function verifyFormTimestamp(
   return age >= minAgeMs && age <= maxAgeMs;
 }
 
+export function signCheckoutToken(
+  secret: string,
+  issuedAtMs = Date.now(),
+  nonce = crypto.randomBytes(12).toString('base64url'),
+): string {
+  const payload = `${issuedAtMs}.${nonce}`;
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyCheckoutToken(
+  secret: string,
+  token: string,
+  minAgeMs = 2000,
+  maxAgeMs = 30 * 60 * 1000,
+): { valid: boolean; nonce?: string; reason?: string } {
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    return { valid: false, reason: 'format' };
+  }
+  const [issuedRaw, nonce, sig] = parts;
+  if (!issuedRaw || !nonce || !sig) {
+    return { valid: false, reason: 'format' };
+  }
+
+  const payload = `${issuedRaw}.${nonce}`;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  if (
+    sig.length !== expected.length ||
+    !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))
+  ) {
+    return { valid: false, reason: 'signature' };
+  }
+
+  const issuedAt = Number(issuedRaw);
+  if (!Number.isFinite(issuedAt)) {
+    return { valid: false, reason: 'format' };
+  }
+  const age = Date.now() - issuedAt;
+  if (age > maxAgeMs) {
+    return { valid: false, reason: 'expired' };
+  }
+  if (age < minAgeMs) {
+    return { valid: false, reason: 'too_fast' };
+  }
+  return { valid: true, nonce };
+}
+
+export function signOrderReceiptToken(
+  secret: string,
+  orderNumber: string,
+  ttlMs = 24 * 60 * 60 * 1000,
+): string {
+  const expiresAt = Date.now() + ttlMs;
+  const payload = `${orderNumber.trim().toUpperCase()}:${expiresAt}`;
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  return `${expiresAt}.${sig}`;
+}
+
+export function verifyOrderReceiptToken(
+  secret: string,
+  token: string,
+  orderNumber: string,
+): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [expiresRaw, sig] = parts;
+  if (!expiresRaw || !sig) return false;
+  const expiresAt = Number(expiresRaw);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+    return false;
+  }
+
+  const payload = `${orderNumber.trim().toUpperCase()}:${expiresRaw}`;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(payload)
+    .digest('base64url');
+  if (sig.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+}
+
 export function slugify(input: string): string {
   return input
     .trim()

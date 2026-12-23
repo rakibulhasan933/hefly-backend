@@ -14,7 +14,7 @@ import crypto from 'node:crypto';
 import type { Server } from 'node:http';
 import { AppModule } from '../app.module.js';
 import { closeCachedHandler } from '../vercel.js';
-import { sha256Hex, signFormTimestamp } from '../common/utils/security.js';
+import { sha256Hex, signCheckoutToken } from '../common/utils/security.js';
 import { closeDbClient, getDbClient } from '../db/client.js';
 import {
   adminUsers,
@@ -66,6 +66,7 @@ async function main() {
   const testPhone2 = `01899${String(Math.floor(100000 + Math.random() * 899999))}`;
   const testPhoneBkashDup = `01699${String(Math.floor(100000 + Math.random() * 899999))}`;
   const testPhoneBlocked = `01999${String(Math.floor(100000 + Math.random() * 899999))}`;
+  const testPhoneGuest = `01399${String(Math.floor(100000 + Math.random() * 899999))}`;
   const testCouponCode = `SMOKE${runSuffix.toUpperCase()}`;
 
   const createdOrderIds: string[] = [];
@@ -155,7 +156,9 @@ async function main() {
     const detailBody = (await detailRes.json()) as {
       variants: Array<{ id: string; stockQty: number }>;
     };
-    const usableVariant = detailBody.variants.find((v) => v.stockQty >= 6);
+    const usableVariant =
+      detailBody.variants.find((v) => v.stockQty >= 8) ??
+      detailBody.variants.find((v) => v.stockQty >= 6);
     if (!usableVariant) {
       throw new Error('No variant with >= 6 stock found for smoke test');
     }
@@ -288,32 +291,116 @@ async function main() {
       couponValRes.status === 200 && couponValBody.discountTotalPaisa === 5000,
     );
 
-    // 6. §13.5 Account-only checkout + invisible checks: honeypot & too-fast formToken
-    const validFormToken = signFormTimestamp(formSecret, Date.now() - 5000);
-    const fastFormToken = signFormTimestamp(formSecret, Date.now() - 400);
+    // 6. §13.5 Guest checkout + 5-layer anti-bot checks + signed order receipt
+    const freshCheckoutToken = () =>
+      signCheckoutToken(formSecret, Date.now() - 5000);
 
-    const unauthOrderRes = await apiFetch('/orders', {
+    const tokenIssueRes = await apiFetch('/abuse/checkout-token', {
+      clientIp: '198.51.100.19',
+    });
+    const tokenIssueBody = (await tokenIssueRes.json()) as {
+      formToken?: string;
+    };
+    check(
+      'GET /abuse/checkout-token returns signed 3-part token',
+      tokenIssueRes.status === 200 &&
+        Boolean(tokenIssueBody.formToken) &&
+        tokenIssueBody.formToken!.split('.').length === 3,
+    );
+
+    const guestConsumedToken = freshCheckoutToken();
+    const guestIdemKey = `smoke-guest-${runSuffix}`;
+    const guestOrderRes = await apiFetch('/orders', {
       method: 'POST',
-      clientIp: '198.51.100.4',
-      headers: { 'Idempotency-Key': `smoke-unauth-${runSuffix}` },
+      clientIp: '198.51.100.20',
+      headers: { 'Idempotency-Key': guestIdemKey },
       body: JSON.stringify({
-        recipientName: 'Unauth Buyer',
-        phone: testPhone1,
+        recipientName: 'Guest COD Buyer',
+        phone: testPhoneGuest,
         addressLine: 'House 10 Road 4 Dhanmondi',
         area: 'Dhanmondi',
         district: 'Dhaka',
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: guestConsumedToken,
       }),
     });
-    check('Unauthenticated POST /orders rejected (401)', unauthOrderRes.status === 401);
+    const guestOrderBody = (await guestOrderRes.json()) as {
+      id?: string;
+      orderNumber?: string;
+      receiptToken?: string;
+    };
+    if (guestOrderBody.id) createdOrderIds.push(guestOrderBody.id);
+    if (guestOrderBody.orderNumber) {
+      createdOrderNumbers.push(guestOrderBody.orderNumber);
+      createdEventIds.push(guestOrderBody.orderNumber);
+    }
+    check(
+      'Guest POST /orders succeeds (201) + signed receiptToken',
+      guestOrderRes.status === 201 &&
+        Boolean(guestOrderBody.orderNumber) &&
+        Boolean(guestOrderBody.receiptToken),
+    );
+
+    const receiptOkRes = await apiFetch(
+      `/orders/receipt?order=${encodeURIComponent(guestOrderBody.orderNumber ?? '')}&receipt=${encodeURIComponent(guestOrderBody.receiptToken ?? '')}`,
+    );
+    const receiptBadRes = await apiFetch(
+      `/orders/receipt?order=${encodeURIComponent(guestOrderBody.orderNumber ?? '')}&receipt=tampered.token`,
+    );
+    check(
+      'Signed order receipt GET /orders/receipt (200 valid, 401 tampered)',
+      receiptOkRes.status === 200 && receiptBadRes.status === 401,
+    );
+
+    const idemReplayRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.20',
+      headers: { 'Idempotency-Key': guestIdemKey },
+      body: JSON.stringify({
+        recipientName: 'Guest COD Buyer',
+        phone: testPhoneGuest,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: guestConsumedToken,
+      }),
+    });
+    const idemReplayBody = (await idemReplayRes.json()) as { id?: string };
+    check(
+      'Idempotency-Key returns same order without duplicate creation',
+      (idemReplayRes.status === 200 || idemReplayRes.status === 201) &&
+        idemReplayBody.id === guestOrderBody.id,
+    );
+
+    const dupCooldownRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.21',
+      headers: { 'Idempotency-Key': `smoke-dupcd-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Guest COD Buyer',
+        phone: testPhoneGuest,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: freshCheckoutToken(),
+      }),
+    });
+    check(
+      'Abuse: 5-min duplicate phone + total cooldown rejected (409)',
+      dupCooldownRes.status === 409,
+    );
 
     const honeypotRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
-      clientIp: '198.51.100.4',
+      clientIp: '198.51.100.22',
       headers: { 'Idempotency-Key': `smoke-hp-${runSuffix}` },
       body: JSON.stringify({
         recipientName: 'Honeypot Bot',
@@ -324,16 +411,34 @@ async function main() {
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
         items: [{ variantId: targetVariantId, qty: 1 }],
-        website: 'http://spam.example',
-        formToken: validFormToken,
+        companyWebsite: 'http://spam.example',
+        formToken: freshCheckoutToken(),
       }),
     });
-    check('Abuse: honeypot rejected', honeypotRes.status === 400);
+    check('Abuse: honeypot companyWebsite rejected (400)', honeypotRes.status === 400);
 
+    const badPhoneRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.23',
+      headers: { 'Idempotency-Key': `smoke-badph-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Bad Phone Buyer',
+        phone: '01234567890',
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: freshCheckoutToken(),
+      }),
+    });
+    check('Abuse: invalid BD phone rejected (400)', badPhoneRes.status === 400);
+
+    const fastFormToken = signCheckoutToken(formSecret, Date.now() - 300);
     const fastRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
-      clientIp: '198.51.100.4',
+      clientIp: '198.51.100.24',
       headers: { 'Idempotency-Key': `smoke-fast-${runSuffix}` },
       body: JSON.stringify({
         recipientName: 'Fast Bot',
@@ -347,7 +452,25 @@ async function main() {
         formToken: fastFormToken,
       }),
     });
-    check('Abuse: <3s formToken rejected', fastRes.status === 400);
+    check('Abuse: <2s formToken rejected (400)', fastRes.status === 400);
+
+    const replayNonceRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.25',
+      headers: { 'Idempotency-Key': `smoke-replay-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Replay Bot',
+        phone: testPhone1,
+        addressLine: 'House 10 Road 4 Dhanmondi',
+        area: 'Dhanmondi',
+        district: 'Dhaka',
+        deliveryZone: 'inside_dhaka',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: guestConsumedToken,
+      }),
+    });
+    check('Abuse: replayed formToken nonce rejected (400)', replayNonceRes.status === 400);
 
     // 7. Blocklist enforcement
     const blkCreateRes = await apiFetch('/admin/blocklist', {
@@ -364,7 +487,6 @@ async function main() {
 
     const blockedOrderRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.5',
       headers: { 'Idempotency-Key': `smoke-blk-${runSuffix}` },
       body: JSON.stringify({
@@ -376,7 +498,7 @@ async function main() {
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const blockedBody = (await blockedOrderRes.json()) as { message?: string };
@@ -404,7 +526,7 @@ async function main() {
         couponCode: testCouponCode,
         items: [{ variantId: targetVariantId, qty: 1 }],
         campaignSource: { utmSource: 'facebook', fbclid: 'smoke-fbclid' },
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const order1Body = (await order1Res.json()) as {
@@ -427,7 +549,7 @@ async function main() {
       'Checkout COD + coupon + stock decrement',
       order1Res.status === 201 &&
         order1Body.discountTotal === 5000 &&
-        afterOrd1Variant?.stockQty === initialVariantStock - 1 &&
+        afterOrd1Variant?.stockQty === initialVariantStock - 2 &&
         couponAfterOrd1?.usedCount === 1,
     );
 
@@ -518,7 +640,6 @@ async function main() {
     const bkashTxn = `TXN${runSuffix.toUpperCase()}`;
     const bkash1Res = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.12',
       headers: { 'Idempotency-Key': `smoke-bk1-${runSuffix}` },
       body: JSON.stringify({
@@ -531,7 +652,7 @@ async function main() {
         paymentMethod: 'bkash_manual',
         bkashTxnId: bkashTxn,
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const bkash1Body = (await bkash1Res.json()) as {
@@ -544,7 +665,6 @@ async function main() {
 
     const bkashDupRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.13',
       headers: { 'Idempotency-Key': `smoke-bk2-${runSuffix}` },
       body: JSON.stringify({
@@ -557,7 +677,7 @@ async function main() {
         paymentMethod: 'bkash_manual',
         bkashTxnId: bkashTxn,
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const bkashDupText = await bkashDupRes.text();
@@ -581,7 +701,6 @@ async function main() {
     // 10. Needs-review gate: place a flagged order (high value >= ৳8,000 -> +20, plus force needsReview)
     const ordFlagRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.14',
       headers: { 'Idempotency-Key': `smoke-flag-${runSuffix}` },
       body: JSON.stringify({
@@ -592,8 +711,8 @@ async function main() {
         district: 'Dhaka',
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
-        items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        items: [{ variantId: targetVariantId, qty: 2 }],
+        formToken: freshCheckoutToken(),
       }),
     });
     const ordFlagBody = (await ordFlagRes.json()) as {
@@ -638,7 +757,6 @@ async function main() {
     // 11. 4th order from same phone within 1h rejected (testPhone2 now has 2 prior orders in 1h: bkash1 + ordFlag)
     const ord3Res = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.15',
       headers: { 'Idempotency-Key': `smoke-p3-${runSuffix}` },
       body: JSON.stringify({
@@ -650,7 +768,7 @@ async function main() {
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const ord3Body = (await ord3Res.json()) as {
@@ -662,7 +780,6 @@ async function main() {
 
     const ord4Res = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.16',
       headers: { 'Idempotency-Key': `smoke-p4-${runSuffix}` },
       body: JSON.stringify({
@@ -674,7 +791,7 @@ async function main() {
         deliveryZone: 'inside_dhaka',
         paymentMethod: 'cod',
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     check(
@@ -935,10 +1052,9 @@ async function main() {
           .limit(1)
       : [];
 
-    // Now convert the cart by placing an order with same guestToken (use unused phone + validFormToken)
+    // Now convert the cart by placing a guest order with same guestToken (unused phone + freshCheckoutToken)
     const convOrderRes = await apiFetch('/orders', {
       method: 'POST',
-      token: customerToken,
       clientIp: '198.51.100.81',
       headers: { 'Idempotency-Key': `smoke-conv-${runSuffix}` },
       body: JSON.stringify({
@@ -951,7 +1067,7 @@ async function main() {
         paymentMethod: 'cod',
         guestToken: smokeGuestToken,
         items: [{ variantId: targetVariantId, qty: 1 }],
-        formToken: validFormToken,
+        formToken: freshCheckoutToken(),
       }),
     });
     const convOrderBody = (await convOrderRes.json()) as {

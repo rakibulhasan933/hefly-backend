@@ -41,8 +41,9 @@ export const createOrderSchema = z
     guestToken: z.string().trim().max(120).optional(),
     fbp: z.string().trim().max(180).optional(),
     fbc: z.string().trim().max(255).optional(),
-    /** Honeypot field — must remain empty */
+    /** Honeypot fields — must remain empty */
     website: z.string().max(200).optional(),
+    companyWebsite: z.string().max(200).optional(),
     formToken: z.string().trim().min(5).max(256).optional(),
     turnstileToken: z.string().max(2048).optional(),
   })
@@ -56,6 +57,12 @@ export const createOrderSchema = z
     }
   });
 export type CreateOrderDto = z.infer<typeof createOrderSchema>;
+
+export const receiptQuerySchema = z.object({
+  order: z.string().trim().min(3).max(40),
+  receipt: z.string().trim().min(10).max(512),
+});
+export type ReceiptQueryDto = z.infer<typeof receiptQuerySchema>;
 
 export const trackOrderQuerySchema = z.object({
   orderNumber: z.string().trim().min(3).max(40),
