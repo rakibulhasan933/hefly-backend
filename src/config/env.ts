@@ -97,6 +97,10 @@ export const envSchema = z
       .min(1)
       .default('nvidia/nemotron-3.5-lightning-free'),
     AI_GATEWAY_BASE_URL: optionalUrl,
+    AI_PROVIDER: z.enum(['google', 'openai']).default('google'),
+    GOOGLE_GENERATIVE_AI_API_KEY: optionalNonEmptyString,
+    OPENAI_API_KEY: optionalNonEmptyString,
+    ADMIN_AI_MODEL: optionalNonEmptyString,
 
     REVALIDATE_SECRET: optionalNonEmptyString,
     CRON_SECRET: optionalNonEmptyString,

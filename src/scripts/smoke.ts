@@ -80,6 +80,7 @@ async function main() {
   let initialVariantStock = 0;
   let originalMarketingRow: unknown = null;
   let originalPaymentMethodsRow: unknown = null;
+  let originalShopContactRow: unknown = null;
   let originalTrustSection: typeof homepageSections.$inferSelect | null = null;
   const createdCartIds: string[] = [];
   const createdEventIds: string[] = [];
@@ -398,6 +399,188 @@ async function main() {
       dupCooldownRes.status === 409,
     );
 
+    // 6b. Streamlined 4-field guest checkout (recipientName, phone, addressLine, city) + Manual Courier assignment
+    const testPhoneFourField = `01499${String(Math.floor(100000 + Math.random() * 899999))}`;
+    const fourFieldRes = await apiFetch('/orders', {
+      method: 'POST',
+      clientIp: '198.51.100.26',
+      headers: { 'Idempotency-Key': `smoke-4field-${runSuffix}` },
+      body: JSON.stringify({
+        recipientName: 'Streamlined Guest',
+        phone: testPhoneFourField,
+        addressLine: 'House 22 CDA Avenue GEC Circle',
+        city: 'Chattogram',
+        paymentMethod: 'cod',
+        items: [{ variantId: targetVariantId, qty: 1 }],
+        formToken: freshCheckoutToken(),
+      }),
+    });
+    const fourFieldBody = (await fourFieldRes.json()) as {
+      id?: string;
+      orderNumber?: string;
+      deliveryZone?: string;
+      deliveryCharge?: number;
+      receiptToken?: string;
+    };
+    if (fourFieldBody.id) createdOrderIds.push(fourFieldBody.id);
+    if (fourFieldBody.orderNumber) {
+      createdOrderNumbers.push(fourFieldBody.orderNumber);
+      createdEventIds.push(fourFieldBody.orderNumber);
+    }
+    check(
+      '4-field guest checkout auto-calculates outside_dhaka (৳120)',
+      fourFieldRes.status === 201 &&
+        fourFieldBody.deliveryZone === 'outside_dhaka' &&
+        fourFieldBody.deliveryCharge === 12000,
+    );
+
+    const manualCourierRes = await apiFetch(
+      `/admin/orders/${fourFieldBody.id}/courier`,
+      {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({
+          courierProvider: 'pathao',
+          trackingCode: `PATHAO-${runSuffix.toUpperCase()}`,
+          note: 'Picked up from studio',
+          markAsShipped: true,
+        }),
+      },
+    );
+    const manualCourierBody = (await manualCourierRes.json()) as {
+      status?: string;
+      courierName?: string;
+      courierMode?: string;
+      courierTrackingCode?: string;
+    };
+    const trackManualRes = await apiFetch(
+      `/orders/track?orderNumber=${fourFieldBody.orderNumber}&phone=${testPhoneFourField}`,
+      { clientIp: '198.51.100.27' },
+    );
+    const trackManualBody = (await trackManualRes.json()) as {
+      courierName?: string;
+      courierTrackingCode?: string;
+    };
+    check(
+      'Manual courier assignment (Pathao) + exposed on /orders/track',
+      manualCourierRes.status === 200 &&
+        manualCourierBody.status === 'shipped' &&
+        manualCourierBody.courierName === 'Pathao' &&
+        manualCourierBody.courierMode === 'manual' &&
+        trackManualRes.status === 200 &&
+        trackManualBody.courierName === 'Pathao' &&
+        trackManualBody.courierTrackingCode === `PATHAO-${runSuffix.toUpperCase()}`,
+    );
+
+    // 6c. Social & Contact settings persistence
+    const [existingContactSetting] = await db
+      .select()
+      .from(settings)
+      .where(eq(settings.key, 'shop_contact'))
+      .limit(1);
+    originalShopContactRow = existingContactSetting?.value ?? null;
+    const contactSaveRes = await apiFetch('/admin/settings', {
+      method: 'PATCH',
+      token: adminToken,
+      body: JSON.stringify({
+        shop_contact: {
+          brandName: 'HeFly',
+          hotline: '+8809612-345678',
+          whatsappNumber: '+8801700000000',
+          email: 'support@hefly.shop',
+          address: 'Banani, Dhaka',
+          businessHours: 'Daily, 10am-10pm',
+          facebookUrl: 'https://facebook.com/heflybd',
+          instagramUrl: 'https://instagram.com/heflybd',
+          tiktokUrl: 'https://tiktok.com/@heflybd',
+          youtubeUrl: 'https://youtube.com/@heflybd',
+          whatsappUrl: 'https://wa.me/8801700000000',
+        },
+      }),
+    });
+    const pubContactRes = await apiFetch('/settings/public');
+    const pubContactBody = (await pubContactRes.json()) as {
+      shopContact?: { facebookUrl?: string; businessHours?: string };
+    };
+    check(
+      'Store & social contact settings save & expose publicly',
+      contactSaveRes.status === 200 &&
+        pubContactRes.status === 200 &&
+        pubContactBody.shopContact?.facebookUrl === 'https://facebook.com/heflybd' &&
+        pubContactBody.shopContact?.businessHours === 'Daily, 10am-10pm',
+    );
+
+    const [badMapJsRes, badMapDomainRes, goodMapRes] = await Promise.all([
+      apiFetch('/admin/settings', {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({
+          shop_contact: {
+            brandName: 'HeFly',
+            hotline: '+8809612-345678',
+            whatsappNumber: '+8801700000000',
+            email: 'support@hefly.shop',
+            address: 'Banani, Dhaka',
+            mapEnabled: true,
+            mapEmbedUrl: 'javascript:alert(1)',
+          },
+        }),
+      }),
+      apiFetch('/admin/settings', {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({
+          shop_contact: {
+            brandName: 'HeFly',
+            hotline: '+8809612-345678',
+            whatsappNumber: '+8801700000000',
+            email: 'support@hefly.shop',
+            address: 'Banani, Dhaka',
+            mapEnabled: true,
+            mapEmbedUrl: 'https://evil.example.com/maps/embed',
+          },
+        }),
+      }),
+      apiFetch('/admin/settings', {
+        method: 'PATCH',
+        token: adminToken,
+        body: JSON.stringify({
+          shop_contact: {
+            brandName: 'HeFly',
+            hotline: '+8809612-345678',
+            whatsappNumber: '+8801700000000',
+            email: 'support@hefly.shop',
+            address: 'Banani, Dhaka',
+            mapEnabled: true,
+            mapTitle: 'Visit HeFly Dhaka',
+            mapAddressLabel: 'Banani Road 11, Dhaka',
+            mapEmbedUrl:
+              '<iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3650!2d90.4!3d23.79" width="600" height="450"></iframe>',
+            mapDirectionsUrl: 'https://maps.google.com/?q=Banani+Dhaka',
+          },
+        }),
+      }),
+    ]);
+    const pubMapRes = await apiFetch('/settings/public');
+    const pubMapBody = (await pubMapRes.json()) as {
+      shopContact?: {
+        mapEnabled?: boolean;
+        mapEmbedUrl?: string | null;
+        mapDirectionsUrl?: string | null;
+      };
+    };
+    check(
+      'Google Maps embed sanitization (rejects non-Google/JS 400, extracts iframe 200)',
+      badMapJsRes.status === 400 &&
+        badMapDomainRes.status === 400 &&
+        goodMapRes.status === 200 &&
+        pubMapBody.shopContact?.mapEnabled === true &&
+        pubMapBody.shopContact?.mapEmbedUrl ===
+          'https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3650!2d90.4!3d23.79' &&
+        pubMapBody.shopContact?.mapDirectionsUrl ===
+          'https://maps.google.com/?q=Banani+Dhaka',
+    );
+
     const honeypotRes = await apiFetch('/orders', {
       method: 'POST',
       clientIp: '198.51.100.22',
@@ -549,7 +732,7 @@ async function main() {
       'Checkout COD + coupon + stock decrement',
       order1Res.status === 201 &&
         order1Body.discountTotal === 5000 &&
-        afterOrd1Variant?.stockQty === initialVariantStock - 2 &&
+        afterOrd1Variant?.stockQty === initialVariantStock - 3 &&
         couponAfterOrd1?.usedCount === 1,
     );
 
@@ -1207,6 +1390,102 @@ async function main() {
         Boolean(mktOvPagBody.eventsMeta),
     );
 
+    // 14i. Admin Analytics Overview & Vercel AI SDK Suite
+    const [anaRes, briefRes, restockRes, copyRes] = await Promise.all([
+      apiFetch('/admin/analytics/overview?range=30d', { token: adminToken }),
+      apiFetch('/admin/ai/briefing', { token: adminToken }),
+      apiFetch('/admin/ai/restock', { token: adminToken }),
+      apiFetch('/admin/ai/product-copy', {
+        method: 'POST',
+        token: adminToken,
+        body: JSON.stringify({
+          name: 'Smoke Heritage Hoodie',
+          category: 'Hoodies',
+          fabricGsm: '380 GSM French Terry',
+          basePriceTaka: 1890,
+          includeBangla: true,
+        }),
+      }),
+    ]);
+    const anaBody = (await anaRes.json()) as {
+      kpis?: { grossOrdersCount?: number };
+      dailySeries?: unknown[];
+      pipeline?: unknown[];
+    };
+    const briefBody = (await briefRes.json()) as {
+      headline?: string;
+      highlights?: unknown[];
+    };
+    const restockBody = (await restockRes.json()) as {
+      summary?: string;
+      items?: unknown[];
+    };
+    const copyBody = (await copyRes.json()) as {
+      description?: string;
+      facebookAdEn?: string;
+      facebookAdBn?: string;
+    };
+
+    check(
+      'Admin analytics overview & AI briefing/restock/product-copy',
+      anaRes.status === 200 &&
+        Boolean(anaBody.kpis) &&
+        Array.isArray(anaBody.dailySeries) &&
+        anaBody.dailySeries.length === 30 &&
+        briefRes.status === 200 &&
+        Boolean(briefBody.headline) &&
+        restockRes.status === 200 &&
+        Array.isArray(restockBody.items) &&
+        copyRes.status === 200 &&
+        Boolean(copyBody.description) &&
+        Boolean(copyBody.facebookAdBn),
+    );
+
+    const riskTargetOrderId = createdOrderIds[0];
+    if (riskTargetOrderId) {
+      const [riskGetRes, riskBatchRes] = await Promise.all([
+        apiFetch(`/admin/ai/order-risk/${riskTargetOrderId}`, {
+          token: adminToken,
+        }),
+        apiFetch('/admin/ai/order-risk/batch', {
+          method: 'POST',
+          token: adminToken,
+          body: JSON.stringify({ orderIds: [riskTargetOrderId] }),
+        }),
+      ]);
+      const riskGetBody = (await riskGetRes.json()) as {
+        score?: number;
+        level?: string;
+      };
+      const riskBatchBody = (await riskBatchRes.json()) as Record<
+        string,
+        { score?: number }
+      >;
+      check(
+        'Admin AI order risk scorer (single & batch)',
+        riskGetRes.status === 200 &&
+          typeof riskGetBody.score === 'number' &&
+          Boolean(riskGetBody.level) &&
+          riskBatchRes.status === 200 &&
+          typeof riskBatchBody[riskTargetOrderId]?.score === 'number',
+      );
+    }
+
+    const adminAiChatRes = await apiFetch('/admin/ai/chat', {
+      method: 'POST',
+      token: adminToken,
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: "Today's summary" }],
+      }),
+    });
+    const adminAiChatText = await adminAiChatRes.text();
+    check(
+      'Admin AI copilot SSE chat stream',
+      adminAiChatRes.status === 200 &&
+        adminAiChatText.includes('event: text') &&
+        adminAiChatText.includes('event: done'),
+    );
+
     // 15. Rate limit trips 429 with Retry-After header
     let tripped429 = false;
     let hasRetryAfter = false;
@@ -1293,6 +1572,12 @@ async function main() {
         .update(settings)
         .set({ value: originalPaymentMethodsRow })
         .where(eq(settings.key, 'payment_methods'));
+    }
+    if (originalShopContactRow !== null) {
+      await db
+        .update(settings)
+        .set({ value: originalShopContactRow })
+        .where(eq(settings.key, 'shop_contact'));
     }
     if (originalTrustSection) {
       await db

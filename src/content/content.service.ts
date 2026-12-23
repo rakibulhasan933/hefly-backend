@@ -240,9 +240,16 @@ export class ContentService {
       }
     }
 
+    const seenSectionKeys = new Set<string>();
+    const dedupedSections = sections.filter((sec) => {
+      if (seenSectionKeys.has(sec.key)) return false;
+      seenSectionKeys.add(sec.key);
+      return true;
+    });
+
     const result: HomeContentResponse = {
       banners: activeBanners,
-      sections,
+      sections: dedupedSections,
       categories: categoriesList,
       newArrivals,
       bestSellers,

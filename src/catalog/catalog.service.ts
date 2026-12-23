@@ -45,6 +45,14 @@ import type {
   UpdateVariantDto,
 } from './catalog.schemas.js';
 
+export type ProductCardVariantDto = {
+  id: string;
+  size: string;
+  colour: string;
+  priceOverride: number | null;
+  stockQty: number;
+};
+
 export type ProductCardDto = {
   id: string;
   name: string;
@@ -60,6 +68,7 @@ export type ProductCardDto = {
   isHotDeal: boolean;
   hotDealEndsAt: string | null;
   inStock: boolean;
+  variants: ProductCardVariantDto[];
 };
 
 @Injectable()
@@ -93,7 +102,7 @@ export class CatalogService {
     if (productRows.length === 0) return [];
     const ids = productRows.map((p) => p.id);
 
-    const [imageRows, stockRows] = await Promise.all([
+    const [imageRows, variantRows] = await Promise.all([
       this.db
         .select({
           productId: productImages.productId,
@@ -107,12 +116,16 @@ export class CatalogService {
         .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder)),
       this.db
         .select({
+          id: productVariants.id,
           productId: productVariants.productId,
-          maxStock: sql<number>`coalesce(max(${productVariants.stockQty}), 0)::int`,
+          size: productVariants.size,
+          colour: productVariants.colour,
+          priceOverride: productVariants.priceOverride,
+          stockQty: productVariants.stockQty,
         })
         .from(productVariants)
         .where(inArray(productVariants.productId, ids))
-        .groupBy(productVariants.productId),
+        .orderBy(asc(productVariants.size), asc(productVariants.colour)),
     ]);
 
     const primaryImgMap = new Map<string, { url: string; alt: string }>();
@@ -130,8 +143,20 @@ export class CatalogService {
     }
 
     const inStockMap = new Map<string, boolean>();
-    for (const row of stockRows) {
-      inStockMap.set(row.productId, row.maxStock > 0);
+    const variantsMap = new Map<string, ProductCardVariantDto[]>();
+    for (const row of variantRows) {
+      const list = variantsMap.get(row.productId) ?? [];
+      list.push({
+        id: row.id,
+        size: row.size,
+        colour: row.colour,
+        priceOverride: row.priceOverride,
+        stockQty: row.stockQty,
+      });
+      variantsMap.set(row.productId, list);
+      if (row.stockQty > 0) {
+        inStockMap.set(row.productId, true);
+      }
     }
 
     return productRows.map((p) => {
@@ -154,6 +179,7 @@ export class CatalogService {
         isHotDeal: p.isHotDeal,
         hotDealEndsAt: p.hotDealEndsAt ? p.hotDealEndsAt.toISOString() : null,
         inStock: inStockMap.get(p.id) ?? false,
+        variants: variantsMap.get(p.id) ?? [],
       };
     });
   }

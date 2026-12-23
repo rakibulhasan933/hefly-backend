@@ -24,6 +24,8 @@ import crypto from 'node:crypto';
 import { AbuseService } from '../abuse/abuse.service.js';
 import {
   normalizeBdPhone,
+  type CourierAssignProvider,
+  type DeliveryZone,
   type OrderStatus,
 } from '../common/contracts.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
@@ -56,6 +58,7 @@ import { MarketingService } from '../marketing/marketing.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import type {
   AdminOrdersQueryDto,
+  AssignCourierDto,
   ConfirmCallDto,
   CourierWebhookBodyDto,
   CreateOrderDto,
@@ -64,6 +67,45 @@ import type {
   UpdateOrderStatusDto,
   VerifyBkashDto,
 } from './orders.schemas.js';
+
+const MANUAL_COURIER_LABELS: Record<
+  Exclude<CourierAssignProvider, 'steadfast_api' | 'manual'>,
+  string
+> = {
+  steadfast_manual: 'Steadfast',
+  pathao: 'Pathao',
+  redx: 'RedX',
+  paperfly: 'Paperfly',
+  sundarban: 'Sundarban',
+};
+
+function formatShippingAddress(snap: {
+  addressLine: string;
+  area?: string;
+  district: string;
+}): string {
+  const parts = [snap.addressLine.trim()];
+  const area = snap.area?.trim() || '';
+  const district = snap.district.trim();
+  if (area && area.toLowerCase() !== district.toLowerCase()) {
+    parts.push(area);
+  }
+  if (district) {
+    parts.push(district);
+  }
+  return parts.join(', ');
+}
+
+function resolveDeliveryZoneFromCity(
+  city: string,
+  explicitZone?: DeliveryZone,
+): DeliveryZone {
+  if (explicitZone) return explicitZone;
+  const normalized = city.trim().toLowerCase();
+  return normalized === 'dhaka' || normalized === 'dhaka city'
+    ? 'inside_dhaka'
+    : 'outside_dhaka';
+}
 
 const TRACK_NOT_FOUND_BODY = {
   statusCode: 404,
@@ -155,12 +197,19 @@ export class OrdersService {
       dto.addressLine,
     );
 
+    const resolvedCity = (dto.city || dto.district || 'Dhaka').trim();
+    const resolvedArea = (dto.area || '').trim();
+    const resolvedZone = resolveDeliveryZoneFromCity(
+      resolvedCity,
+      dto.deliveryZone,
+    );
+
     const protection = await this.abuseService.getOrderProtectionConfig();
     const ipHash = this.abuseService.computeIpHash(params.clientIp);
     const addressHash = this.abuseService.computeAddressHash(
       dto.addressLine,
-      dto.area,
-      dto.district,
+      resolvedArea || resolvedCity,
+      resolvedCity,
     );
 
     // 4. Per-phone / per-IP / cooldown rate limits (§13.2)
@@ -325,7 +374,7 @@ export class OrdersService {
 
     // 8. Delivery charge + coupon calculation
     let deliveryCharge =
-      dto.deliveryZone === 'inside_dhaka'
+      resolvedZone === 'inside_dhaka'
         ? publicSettings.deliveryCharges.insideDhakaPaisa
         : publicSettings.deliveryCharges.outsideDhakaPaisa;
 
@@ -342,7 +391,7 @@ export class OrdersService {
       const evaluated = await this.couponsService.evaluateCoupon({
         code: dto.couponCode,
         subtotalPaisa: subtotal,
-        deliveryZone: dto.deliveryZone,
+        deliveryZone: resolvedZone,
         phone: phoneNormalized,
       });
       couponId = evaluated.couponId;
@@ -384,8 +433,8 @@ export class OrdersService {
       phoneNormalized,
       ipHash,
       addressLine: dto.addressLine,
-      area: dto.area,
-      district: dto.district,
+      area: resolvedArea || resolvedCity,
+      district: resolvedCity,
       grandTotalPaisa: grandTotal,
       protection,
       route,
@@ -489,14 +538,14 @@ export class OrdersService {
             paymentMethod: dto.paymentMethod,
             paymentStatus: isBkash ? 'pending_verification' : 'unpaid',
             bkashTxnId: isBkash ? dto.bkashTxnId! : null,
-            deliveryZone: dto.deliveryZone,
+            deliveryZone: resolvedZone,
             shippingSnapshot: {
               recipientName: dto.recipientName,
               phone: phoneNormalized,
               addressLine: dto.addressLine,
-              area: dto.area,
-              district: dto.district,
-              zone: dto.deliveryZone,
+              area: resolvedArea,
+              district: resolvedCity,
+              zone: resolvedZone,
             },
             couponId,
             idempotencyKey,
@@ -722,7 +771,12 @@ export class OrdersService {
       deliveryZone: order.deliveryZone,
       shippingName: order.shippingSnapshot.recipientName,
       maskedPhone: this.maskPhone(order.phoneNormalized),
-      shippingAddress: `${order.shippingSnapshot.addressLine}, ${order.shippingSnapshot.area}, ${order.shippingSnapshot.district}`,
+      shippingAddress: formatShippingAddress(order.shippingSnapshot),
+      courierProvider: order.courierProvider,
+      courierName: order.courierName,
+      courierMode: order.courierMode,
+      courierTrackingCode: order.courierTrackingCode ?? order.trackingCode,
+      trackingCode: order.trackingCode ?? order.courierTrackingCode,
       createdAt: order.createdAt.toISOString(),
       items,
     };
@@ -802,7 +856,10 @@ export class OrdersService {
       discountTotal: order.discountTotal,
       grandTotal: order.grandTotal,
       courierProvider: order.courierProvider,
-      trackingCode: order.trackingCode,
+      courierName: order.courierName,
+      courierMode: order.courierMode,
+      courierTrackingCode: order.courierTrackingCode ?? order.trackingCode,
+      trackingCode: order.trackingCode ?? order.courierTrackingCode,
       createdAt: order.createdAt.toISOString(),
       items,
       statusHistory: history.map((h) => ({
@@ -1272,7 +1329,7 @@ export class OrdersService {
       orderNumber: order.orderNumber,
       recipientName: snap.recipientName,
       recipientPhone: snap.phone,
-      recipientAddress: `${snap.addressLine}, ${snap.area}, ${snap.district}`,
+      recipientAddress: formatShippingAddress(snap),
       codAmountTaka,
     });
 
@@ -1282,9 +1339,14 @@ export class OrdersService {
         .update(orders)
         .set({
           status: 'shipped',
-          courierProvider: booked.provider,
+          courierProvider: 'steadfast_api',
+          courierName: 'Steadfast',
+          courierMode: 'api',
           consignmentId: booked.consignmentId,
           trackingCode: booked.trackingCode,
+          courierTrackingCode: booked.trackingCode,
+          dispatchedAt: now,
+          expiresAt: null,
           updatedAt: now,
         })
         .where(eq(orders.id, order.id));
@@ -1295,7 +1357,7 @@ export class OrdersService {
         toStatus: 'shipped',
         actor: 'admin',
         actorId: adminId,
-        note: `Booked with ${booked.provider} (tracking: ${booked.trackingCode})`,
+        note: `Booked with Steadfast API (tracking: ${booked.trackingCode})`,
       });
     });
 
@@ -1308,6 +1370,175 @@ export class OrdersService {
       });
     } catch {
       // Non-fatal
+    }
+
+    return this.getAdminOrderById(orderId);
+  }
+
+  async assignCourier(
+    orderId: string,
+    dto: AssignCourierDto,
+    adminId: string,
+  ) {
+    const [order] = await this.db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    if (order.status === 'cancelled' || order.status === 'returned') {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: `Cannot assign courier to a ${order.status} order.`,
+        code: 'INVALID_STATUS_TRANSITION',
+      });
+    }
+
+    if (order.needsReview && !order.confirmationCalledAt) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message:
+          'Flagged orders require a logged confirmation call before courier dispatch.',
+        code: 'CONFIRMATION_CALL_REQUIRED',
+      });
+    }
+
+    const now = new Date();
+    const snap = order.shippingSnapshot;
+    const cleanNote = dto.note?.trim() || null;
+
+    if (dto.courierProvider === 'steadfast_api') {
+      const booked =
+        order.consignmentId && order.courierMode === 'api' && order.trackingCode
+          ? {
+              consignmentId: order.consignmentId,
+              trackingCode: order.trackingCode,
+            }
+          : await this.courierProvider.book({
+              orderNumber: order.orderNumber,
+              recipientName: snap.recipientName,
+              recipientPhone: snap.phone,
+              recipientAddress: formatShippingAddress(snap),
+              codAmountTaka: Math.round(order.codAmount / 100),
+              note: cleanNote ?? undefined,
+            });
+
+      const canShip =
+        dto.markAsShipped &&
+        (order.status === 'pending' ||
+          order.status === 'confirmed' ||
+          order.status === 'delivery_failed');
+      const nextStatus: OrderStatus = canShip ? 'shipped' : order.status;
+
+      await this.db.transaction(async (tx) => {
+        await tx
+          .update(orders)
+          .set({
+            status: nextStatus,
+            courierProvider: 'steadfast_api',
+            courierName: 'Steadfast',
+            courierMode: 'api',
+            consignmentId: booked.consignmentId,
+            trackingCode: booked.trackingCode,
+            courierTrackingCode: booked.trackingCode,
+            courierNote: cleanNote,
+            dispatchedAt: order.dispatchedAt ?? now,
+            expiresAt: null,
+            updatedAt: now,
+          })
+          .where(eq(orders.id, order.id));
+
+        await tx.insert(orderStatusHistory).values({
+          orderId: order.id,
+          fromStatus: order.status,
+          toStatus: nextStatus,
+          actor: 'admin',
+          actorId: adminId,
+          note: `Sent via Steadfast (Auto API) · Tracking: ${booked.trackingCode}${cleanNote ? ` · ${cleanNote}` : ''}`,
+        });
+      });
+
+      if (nextStatus === 'shipped' && order.status !== 'shipped') {
+        try {
+          await this.notificationsService.notifyOrderShippedWhatsApp({
+            orderNumber: order.orderNumber,
+            phoneNormalized: order.phoneNormalized,
+            trackingCode: booked.trackingCode,
+            recipientName: snap.recipientName,
+          });
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      return this.getAdminOrderById(orderId);
+    }
+
+    const resolvedName =
+      dto.courierProvider === 'manual'
+        ? (dto.courierName?.trim() || 'Manual Courier')
+        : MANUAL_COURIER_LABELS[dto.courierProvider];
+    const cleanTracking = dto.trackingCode?.trim() || null;
+
+    const canShip =
+      dto.markAsShipped &&
+      (order.status === 'pending' ||
+        order.status === 'confirmed' ||
+        order.status === 'delivery_failed');
+    const nextStatus: OrderStatus = canShip ? 'shipped' : order.status;
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(orders)
+        .set({
+          status: nextStatus,
+          courierProvider: dto.courierProvider,
+          courierName: resolvedName,
+          courierMode: 'manual',
+          trackingCode: cleanTracking,
+          courierTrackingCode: cleanTracking,
+          courierNote: cleanNote,
+          dispatchedAt: now,
+          expiresAt: null,
+          updatedAt: now,
+        })
+        .where(eq(orders.id, order.id));
+
+      const detailParts = [
+        `Manual courier: ${resolvedName}`,
+        cleanTracking ? `Tracking: ${cleanTracking}` : null,
+        cleanNote ? `Note: ${cleanNote}` : null,
+      ].filter(Boolean);
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: order.status,
+        toStatus: nextStatus,
+        actor: 'admin',
+        actorId: adminId,
+        note: detailParts.join(' · '),
+      });
+    });
+
+    if (nextStatus === 'shipped' && order.status !== 'shipped') {
+      try {
+        await this.notificationsService.notifyOrderShippedWhatsApp({
+          orderNumber: order.orderNumber,
+          phoneNormalized: order.phoneNormalized,
+          trackingCode: cleanTracking,
+          recipientName: snap.recipientName,
+        });
+      } catch {
+        // Non-fatal
+      }
     }
 
     return this.getAdminOrderById(orderId);

@@ -21,11 +21,13 @@ import {
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import {
   adminOrdersQuerySchema,
+  assignCourierSchema,
   confirmCallSchema,
   markFakeSchema,
   updateOrderStatusSchema,
   verifyBkashSchema,
   type AdminOrdersQueryDto,
+  type AssignCourierDto,
   type ConfirmCallDto,
   type MarkFakeDto,
   type UpdateOrderStatusDto,
@@ -110,5 +112,15 @@ export class AdminOrdersController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.ordersService.bookCourier(id, user.id);
+  }
+
+  @Patch(':id/courier')
+  @HttpCode(200)
+  assignCourier(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(assignCourierSchema)) body: AssignCourierDto,
+  ) {
+    return this.ordersService.assignCourier(id, body, user.id);
   }
 }

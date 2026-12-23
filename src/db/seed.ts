@@ -105,11 +105,17 @@ async function seedCoreDefaults() {
     {
       key: 'shop_contact',
       value: {
-        brandName: 'Hefly',
-        hotline: '+8809612-345678 (DEMO)',
+        brandName: 'HeFly',
+        hotline: '+8809612-345678',
         whatsappNumber: '+8801700000000',
-        email: 'support@hefly.example',
-        address: 'Dhaka, Bangladesh (DEMO)',
+        email: 'support@hefly.shop',
+        address: 'House 12, Road 11, Banani, Dhaka 1213, Bangladesh',
+        businessHours: 'Daily, 10:00 AM – 10:00 PM',
+        facebookUrl: 'https://facebook.com/heflybd',
+        instagramUrl: 'https://instagram.com/heflybd',
+        tiktokUrl: 'https://tiktok.com/@heflybd',
+        youtubeUrl: 'https://youtube.com/@heflybd',
+        whatsappUrl: 'https://wa.me/8801700000000',
       },
     },
     {

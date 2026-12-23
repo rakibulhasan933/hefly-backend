@@ -19,13 +19,160 @@ export const courierSettingSchema = z.object({
   steadfastBaseUrl: z.string().trim().url(),
 });
 
-export const shopContactSettingSchema = z.object({
-  brandName: z.string().trim().min(1).max(80),
-  hotline: z.string().trim().min(1).max(60),
-  whatsappNumber: z.string().trim().min(1).max(40),
-  email: z.string().trim().email(),
-  address: z.string().trim().min(1).max(300),
-});
+const optionalSocialUrlSchema = z
+  .string()
+  .trim()
+  .max(300)
+  .refine(
+    (v) => v === '' || /^https?:\/\/.+/i.test(v),
+    'Enter a valid http(s) URL or leave blank',
+  )
+  .default('');
+
+export function sanitizeGoogleMapsEmbedInput(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  let candidate = raw.trim();
+  if (!candidate) return null;
+
+  if (/<iframe/i.test(candidate)) {
+    const srcMatch = candidate.match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    if (!srcMatch) {
+      throw new Error('Could not find a valid src attribute in the iframe code');
+    }
+    candidate = (srcMatch[1] || srcMatch[2] || '').trim();
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error('Enter a valid HTTPS Google Maps embed URL');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Google Maps embed URL must use HTTPS');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.toLowerCase();
+  const isAllowedEmbed =
+    (host === 'www.google.com' && path.startsWith('/maps/embed')) ||
+    (host === 'maps.google.com' && path.startsWith('/maps'));
+
+  if (!isAllowedEmbed) {
+    throw new Error(
+      'Only Google Maps embed URLs (www.google.com/maps/embed or maps.google.com/maps) are allowed',
+    );
+  }
+
+  return parsed.toString();
+}
+
+export function sanitizeGoogleMapsDirectionsInput(
+  raw: string | null | undefined,
+): string | null {
+  if (!raw) return null;
+  const candidate = raw.trim();
+  if (!candidate) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new Error('Enter a valid HTTPS Google Maps directions URL');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Google Maps directions URL must use HTTPS');
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowedHosts = new Set([
+    'www.google.com',
+    'maps.google.com',
+    'google.com',
+    'maps.app.goo.gl',
+  ]);
+  if (!allowedHosts.has(host)) {
+    throw new Error('Directions URL must be a valid Google Maps HTTPS link');
+  }
+
+  return parsed.toString();
+}
+
+export const shopContactSettingSchema = z
+  .object({
+    brandName: z.string().trim().min(1).max(80),
+    hotline: z.string().trim().min(1).max(60),
+    whatsappNumber: z.string().trim().min(1).max(40),
+    email: z.string().trim().email(),
+    address: z.string().trim().min(1).max(300),
+    businessHours: z
+      .string()
+      .trim()
+      .max(120)
+      .default('Daily, 10:00 AM – 10:00 PM'),
+    facebookUrl: optionalSocialUrlSchema,
+    instagramUrl: optionalSocialUrlSchema,
+    tiktokUrl: optionalSocialUrlSchema,
+    youtubeUrl: optionalSocialUrlSchema,
+    whatsappUrl: optionalSocialUrlSchema,
+    mapEnabled: z.boolean().default(false),
+    mapTitle: z.string().trim().max(80).default('Visit HeFly'),
+    mapAddressLabel: z.string().trim().max(240).default(''),
+    mapEmbedUrl: z.string().max(2000).nullable().optional().default(null),
+    mapDirectionsUrl: z.string().max(500).nullable().optional().default(null),
+  })
+  .transform((val, ctx) => {
+    let cleanEmbed: string | null = null;
+    try {
+      cleanEmbed = sanitizeGoogleMapsEmbedInput(val.mapEmbedUrl);
+    } catch (err) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mapEmbedUrl'],
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Invalid Google Maps embed URL',
+      });
+      return z.NEVER;
+    }
+
+    let cleanDirections: string | null = null;
+    try {
+      cleanDirections = sanitizeGoogleMapsDirectionsInput(val.mapDirectionsUrl);
+    } catch (err) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mapDirectionsUrl'],
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Invalid Google Maps directions URL',
+      });
+      return z.NEVER;
+    }
+
+    if (val.mapEnabled && !cleanEmbed) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['mapEmbedUrl'],
+        message:
+          'A valid HTTPS Google Maps embed URL is required when Show Map on Storefront is enabled',
+      });
+      return z.NEVER;
+    }
+
+    return {
+      ...val,
+      mapTitle: val.mapTitle || 'Visit HeFly',
+      mapEmbedUrl: cleanEmbed,
+      mapDirectionsUrl: cleanDirections,
+    };
+  });
 
 export const inventorySettingSchema = z.object({
   defaultLowStockThreshold: z.number().int().min(0).max(500),

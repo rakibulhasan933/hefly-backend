@@ -25,12 +25,47 @@ const DEFAULT_PAYMENT_METHODS = {
 };
 
 const DEFAULT_SHOP_CONTACT = {
-  brandName: 'Hefly',
-  hotline: '+8809612-345678 (DEMO)',
+  brandName: 'HeFly',
+  hotline: '+8809612-345678',
   whatsappNumber: '+8801700000000',
-  email: 'support@hefly.example',
-  address: 'Dhaka, Bangladesh (DEMO)',
+  email: 'support@hefly.shop',
+  address: 'House 12, Road 11, Banani, Dhaka 1213, Bangladesh',
+  businessHours: 'Daily, 10:00 AM – 10:00 PM',
+  facebookUrl: 'https://facebook.com/heflybd',
+  instagramUrl: 'https://instagram.com/heflybd',
+  tiktokUrl: 'https://tiktok.com/@heflybd',
+  youtubeUrl: 'https://youtube.com/@heflybd',
+  whatsappUrl: 'https://wa.me/8801700000000',
+  mapEnabled: false,
+  mapTitle: 'Visit HeFly',
+  mapAddressLabel: '',
+  mapEmbedUrl: null as string | null,
+  mapDirectionsUrl: null as string | null,
 };
+
+function mergeShopContact(
+  raw: Partial<typeof DEFAULT_SHOP_CONTACT> | undefined,
+): typeof DEFAULT_SHOP_CONTACT {
+  return {
+    brandName: raw?.brandName ?? DEFAULT_SHOP_CONTACT.brandName,
+    hotline: raw?.hotline ?? DEFAULT_SHOP_CONTACT.hotline,
+    whatsappNumber: raw?.whatsappNumber ?? DEFAULT_SHOP_CONTACT.whatsappNumber,
+    email: raw?.email ?? DEFAULT_SHOP_CONTACT.email,
+    address: raw?.address ?? DEFAULT_SHOP_CONTACT.address,
+    businessHours: raw?.businessHours ?? DEFAULT_SHOP_CONTACT.businessHours,
+    facebookUrl: raw?.facebookUrl ?? DEFAULT_SHOP_CONTACT.facebookUrl,
+    instagramUrl: raw?.instagramUrl ?? DEFAULT_SHOP_CONTACT.instagramUrl,
+    tiktokUrl: raw?.tiktokUrl ?? DEFAULT_SHOP_CONTACT.tiktokUrl,
+    youtubeUrl: raw?.youtubeUrl ?? DEFAULT_SHOP_CONTACT.youtubeUrl,
+    whatsappUrl: raw?.whatsappUrl ?? DEFAULT_SHOP_CONTACT.whatsappUrl,
+    mapEnabled: Boolean(raw?.mapEnabled ?? DEFAULT_SHOP_CONTACT.mapEnabled),
+    mapTitle: raw?.mapTitle ?? DEFAULT_SHOP_CONTACT.mapTitle,
+    mapAddressLabel: raw?.mapAddressLabel ?? DEFAULT_SHOP_CONTACT.mapAddressLabel,
+    mapEmbedUrl: raw?.mapEmbedUrl ?? DEFAULT_SHOP_CONTACT.mapEmbedUrl,
+    mapDirectionsUrl:
+      raw?.mapDirectionsUrl ?? DEFAULT_SHOP_CONTACT.mapDirectionsUrl,
+  };
+}
 
 const DEFAULT_ORDER_PROTECTION = {
   turnstileEnabled: false,
@@ -115,9 +150,9 @@ export class SettingsService {
     const paymentMethods =
       (map.get('payment_methods') as typeof DEFAULT_PAYMENT_METHODS) ??
       DEFAULT_PAYMENT_METHODS;
-    const shopContact =
-      (map.get('shop_contact') as typeof DEFAULT_SHOP_CONTACT) ??
-      DEFAULT_SHOP_CONTACT;
+    const shopContact = mergeShopContact(
+      map.get('shop_contact') as Partial<typeof DEFAULT_SHOP_CONTACT> | undefined,
+    );
     const orderProtection =
       (map.get('order_protection') as typeof DEFAULT_ORDER_PROTECTION) ??
       DEFAULT_ORDER_PROTECTION;
@@ -178,6 +213,14 @@ export class SettingsService {
           abandonedCartEnabled: raw.abandonedCartEnabled ?? true,
           abandonedCartDelayMinutes: raw.abandonedCartDelayMinutes ?? 60,
         };
+      } else if (
+        row.key === 'shop_contact' &&
+        row.value &&
+        typeof row.value === 'object'
+      ) {
+        result[row.key] = mergeShopContact(
+          row.value as Partial<typeof DEFAULT_SHOP_CONTACT>,
+        );
       } else {
         result[row.key] = row.value;
       }
@@ -248,7 +291,13 @@ export class SettingsService {
     });
 
     this.invalidateCache();
-    this.revalidation?.revalidateShop(['/', '/shop', '/cart', '/checkout']);
+    this.revalidation?.revalidateShop([
+      '/',
+      '/shop',
+      '/cart',
+      '/checkout',
+      '/contact',
+    ]);
     return this.getAllSettings();
   }
 }

@@ -158,8 +158,13 @@ export const orders = pgTable(
     idempotencyKey: text('idempotency_key').unique(),
     campaignSource: jsonb('campaign_source').$type<CampaignSource | null>(),
     courierProvider: text('courier_provider'),
+    courierName: text('courier_name'),
+    courierMode: text('courier_mode'),
     consignmentId: text('consignment_id'),
     trackingCode: text('tracking_code'),
+    courierTrackingCode: text('courier_tracking_code'),
+    courierNote: text('courier_note'),
+    dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
     codAmount: integer('cod_amount').notNull().default(0),
     confirmationCalledAt: timestamp('confirmation_called_at', {
       withTimezone: true,

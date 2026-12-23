@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   campaignSourceSchema,
+  COURIER_ASSIGN_PROVIDERS,
   DELIVERY_ZONES,
   ORDER_STATUSES,
 } from '../common/contracts.js';
@@ -17,9 +18,10 @@ export const createOrderSchema = z
       .transform((v) => v.toLowerCase())
       .optional(),
     addressLine: z.string().trim().min(4).max(400),
-    area: z.string().trim().min(2).max(120),
-    district: z.string().trim().min(2).max(120).default('Dhaka'),
-    deliveryZone: z.enum(DELIVERY_ZONES),
+    city: z.string().trim().min(2).max(120).optional(),
+    area: z.string().trim().max(120).optional(),
+    district: z.string().trim().max(120).optional(),
+    deliveryZone: z.enum(DELIVERY_ZONES).optional(),
     paymentMethod: z.enum(['cod', 'bkash_manual']).default('cod'),
     bkashTxnId: z.string().trim().min(4).max(80).optional(),
     couponCode: z
@@ -48,6 +50,14 @@ export const createOrderSchema = z
     turnstileToken: z.string().max(2048).optional(),
   })
   .superRefine((val, ctx) => {
+    const cityVal = (val.city ?? val.district ?? '').trim();
+    if (cityVal.length < 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['city'],
+        message: 'City / district is required',
+      });
+    }
     if (val.paymentMethod === 'bkash_manual' && !val.bkashTxnId) {
       ctx.addIssue({
         code: 'custom',
@@ -109,6 +119,28 @@ export const markFakeSchema = z.object({
   blockPhone: z.boolean().default(false),
 });
 export type MarkFakeDto = z.infer<typeof markFakeSchema>;
+
+export const assignCourierSchema = z
+  .object({
+    courierProvider: z.enum(COURIER_ASSIGN_PROVIDERS),
+    courierName: z.string().trim().max(120).optional(),
+    trackingCode: z.string().trim().max(120).optional(),
+    note: z.string().trim().max(500).optional(),
+    markAsShipped: z.boolean().default(true),
+  })
+  .superRefine((val, ctx) => {
+    if (
+      val.courierProvider === 'manual' &&
+      (!val.courierName || val.courierName.trim().length < 2)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['courierName'],
+        message: 'Courier name is required for Other / Manual courier',
+      });
+    }
+  });
+export type AssignCourierDto = z.infer<typeof assignCourierSchema>;
 
 export const courierWebhookBodySchema = z.object({
   consignment_id: z.union([z.string(), z.number()]).optional(),
