@@ -27,18 +27,13 @@ const signedUploadSchema = z.object({
   folder: z
     .enum(['products', 'categories', 'banners', 'misc'])
     .default('products'),
-  contentType: z.enum([
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'image/avif',
-  ]),
+  contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
   maxSizeBytes: z
     .number()
     .int()
     .min(1)
-    .max(4 * 1024 * 1024)
-    .default(4 * 1024 * 1024),
+    .max(200 * 1024 * 1024)
+    .default(200 * 1024 * 1024),
 });
 type SignedUploadDto = z.infer<typeof signedUploadSchema>;
 
@@ -47,12 +42,7 @@ const directUploadSchema = z.object({
     .enum(['products', 'categories', 'banners', 'misc'])
     .default('products'),
   fileName: z.string().trim().min(1).max(120),
-  contentType: z.enum([
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'image/avif',
-  ]),
+  contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
   dataBase64: z.string().min(1).max(7_500_000),
 });
 type DirectUploadDto = z.infer<typeof directUploadSchema>;
@@ -100,13 +90,13 @@ export class UploadsController {
     }
 
     const base64Payload = body.dataBase64.includes(',')
-      ? body.dataBase64.split(',')[1] ?? ''
+      ? (body.dataBase64.split(',')[1] ?? '')
       : body.dataBase64;
     const buffer = Buffer.from(base64Payload, 'base64');
-    if (buffer.byteLength === 0 || buffer.byteLength > 4 * 1024 * 1024) {
+    if (buffer.byteLength === 0 || buffer.byteLength > 200 * 1024 * 1024) {
       throw new BadRequestException({
         statusCode: 400,
-        message: 'Image must be between 1 byte and 4 MB',
+        message: 'Image must be between 1 byte and 200 MB',
         code: 'INVALID_IMAGE_SIZE',
       });
     }
