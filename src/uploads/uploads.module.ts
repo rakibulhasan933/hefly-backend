@@ -22,6 +22,8 @@ import { SupabaseStorageAdapter } from './supabase-storage.adapter.js';
 import { UploadThingStorageAdapter } from './uploadthing-storage.adapter.js';
 
 export const STORAGE_ADAPTER = Symbol('STORAGE_ADAPTER');
+const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
+const MAX_BASE64_LENGTH = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 256;
 
 const signedUploadSchema = z.object({
   folder: z
@@ -32,8 +34,8 @@ const signedUploadSchema = z.object({
     .number()
     .int()
     .min(1)
-    .max(200 * 1024 * 1024)
-    .default(200 * 1024 * 1024),
+    .max(MAX_UPLOAD_BYTES)
+    .default(MAX_UPLOAD_BYTES),
 });
 type SignedUploadDto = z.infer<typeof signedUploadSchema>;
 
@@ -43,7 +45,7 @@ const directUploadSchema = z.object({
     .default('products'),
   fileName: z.string().trim().min(1).max(120),
   contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
-  dataBase64: z.string().min(1).max(7_500_000),
+  dataBase64: z.string().min(1).max(MAX_BASE64_LENGTH),
 });
 type DirectUploadDto = z.infer<typeof directUploadSchema>;
 
@@ -93,7 +95,7 @@ export class UploadsController {
       ? (body.dataBase64.split(',')[1] ?? '')
       : body.dataBase64;
     const buffer = Buffer.from(base64Payload, 'base64');
-    if (buffer.byteLength === 0 || buffer.byteLength > 200 * 1024 * 1024) {
+    if (buffer.byteLength === 0 || buffer.byteLength > MAX_UPLOAD_BYTES) {
       throw new BadRequestException({
         statusCode: 400,
         message: 'Image must be between 1 byte and 200 MB',

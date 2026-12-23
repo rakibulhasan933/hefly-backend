@@ -1,8 +1,11 @@
 import { ConfigService } from '@nestjs/config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
+import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import type { AppEnv } from './config/env.js';
+
+const MAX_REQUEST_BODY = '300mb';
 
 export function configureApp(app: NestExpressApplication): ConfigService<AppEnv, true> {
   const config = app.get<ConfigService<AppEnv, true>>(ConfigService);
@@ -20,6 +23,8 @@ export function configureApp(app: NestExpressApplication): ConfigService<AppEnv,
   if (adminUrl) allowedOrigins.add(adminUrl);
 
   app.set('trust proxy', 1);
+  app.use(json({ limit: MAX_REQUEST_BODY }));
+  app.use(urlencoded({ extended: true, limit: MAX_REQUEST_BODY }));
   app.use(helmet());
   app.use(compression());
   app.enableCors({

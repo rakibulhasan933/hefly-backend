@@ -3,6 +3,7 @@ export interface SignedUploadResult {
   publicUrl: string;
   objectKey: string;
   expiresAt: string;
+  uploadMethod: 'PUT' | 'POST';
 }
 
 export interface CreateSignedUploadInput {

@@ -128,6 +128,7 @@ export class UploadThingStorageAdapter implements StorageAdapter {
       publicUrl: this.getPublicUrl(cleanKey),
       objectKey: cleanKey,
       expiresAt: new Date(expiresMs).toISOString(),
+      uploadMethod: 'PUT',
     };
   }
 
