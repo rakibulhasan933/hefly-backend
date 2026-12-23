@@ -4,6 +4,7 @@ export interface SignedUploadResult {
   objectKey: string;
   expiresAt: string;
   uploadMethod: 'PUT' | 'POST';
+  uploadBody: 'form' | 'raw';
 }
 
 export interface CreateSignedUploadInput {

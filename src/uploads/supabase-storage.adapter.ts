@@ -93,6 +93,7 @@ export class SupabaseStorageAdapter implements StorageAdapter {
       objectKey: cleanKey,
       expiresAt: new Date(Date.now() + 2 * 60 * 1000).toISOString(),
       uploadMethod: 'POST',
+      uploadBody: 'raw',
     };
   }
 

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import crypto from 'node:crypto';
+import SQIds, { defaultOptions } from 'sqids';
 import { UTApi, UTFile } from 'uploadthing/server';
 import type { AppEnv } from '../config/env.js';
 import type {
@@ -20,6 +21,33 @@ interface DecodedUploadThingToken {
   appId: string;
   regions: string[];
   ingestHost?: string;
+}
+
+function djb2(value: string): number {
+  let hash = 5381;
+  for (let index = value.length - 1; index >= 0; index -= 1) {
+    hash = (hash * 33) ^ value.charCodeAt(index);
+  }
+  return (hash & 0xbfffffff) | ((hash >>> 1) & 0x40000000);
+}
+
+function shuffleAlphabet(alphabet: string, seed: string): string {
+  const chars = alphabet.split('');
+  const seedNumber = djb2(seed);
+  for (let index = 0; index < chars.length; index += 1) {
+    const swapIndex = ((seedNumber % (index + 1)) + index) % chars.length;
+    [chars[index], chars[swapIndex]] = [chars[swapIndex], chars[index]];
+  }
+  return chars.join('');
+}
+
+function generateUploadThingKey(appId: string, fileSeed: string): string {
+  const alphabet = shuffleAlphabet(defaultOptions.alphabet, appId);
+  const encodedAppId = new SQIds({ alphabet, minLength: 12 }).encode([
+    Math.abs(djb2(appId)),
+  ]);
+  const encodedFileSeed = Buffer.from(fileSeed).toString('base64url');
+  return `${encodedAppId}${encodedFileSeed}`;
 }
 
 @Injectable()
@@ -42,7 +70,16 @@ export class UploadThingStorageAdapter implements StorageAdapter {
     }
 
     try {
-      const json = Buffer.from(rawToken, 'base64').toString('utf8');
+      const normalizedToken = rawToken
+        .trim()
+        .replace(/^['"]|['"]$/g, '')
+        .replace(/-/g, '+')
+        .replace(/_/g, '/');
+      const paddedToken = normalizedToken.padEnd(
+        normalizedToken.length + ((4 - (normalizedToken.length % 4)) % 4),
+        '=',
+      );
+      const json = Buffer.from(paddedToken, 'base64').toString('utf8');
       const parsed = JSON.parse(json) as Partial<DecodedUploadThingToken>;
       if (
         !parsed.apiKey ||
@@ -98,7 +135,10 @@ export class UploadThingStorageAdapter implements StorageAdapter {
   ): Promise<SignedUploadResult> {
     const { decoded } = this.getTokenOrThrow();
     const region = decoded.regions[0];
-    const cleanKey = input.objectKey.replace(/^\/+/, '').replaceAll('/', '_');
+    const cleanKey = generateUploadThingKey(
+      decoded.appId,
+      `${input.objectKey}-${crypto.randomUUID()}`,
+    );
     const ingestBase = `https://${region}.${decoded.ingestHost}/${cleanKey}`;
     const expiresMs = Date.now() + 5 * 60 * 1000;
 
@@ -129,6 +169,7 @@ export class UploadThingStorageAdapter implements StorageAdapter {
       objectKey: cleanKey,
       expiresAt: new Date(expiresMs).toISOString(),
       uploadMethod: 'PUT',
+      uploadBody: 'form',
     };
   }
 
