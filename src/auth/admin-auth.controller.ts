@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
 import { Throttle } from '../common/guards/hefly-throttler.guard.js';
 import {
   CurrentUser,
@@ -8,9 +8,17 @@ import { Public } from '../common/decorators/public.decorator.js';
 import { RequireUserType } from '../common/decorators/roles.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import {
+  adminChangePasswordSchema,
+  adminForgotPasswordSchema,
+  adminResetPasswordSchema,
+  adminResetPasswordVerifyQuerySchema,
   loginSchema,
   logoutSchema,
   refreshTokenSchema,
+  type AdminChangePasswordDto,
+  type AdminForgotPasswordDto,
+  type AdminResetPasswordDto,
+  type AdminResetPasswordVerifyQueryDto,
   type LoginDto,
   type LogoutDto,
   type RefreshTokenDto,
@@ -27,6 +35,50 @@ export class AdminAuthController {
   @HttpCode(200)
   login(@Body(new ZodValidationPipe(loginSchema)) body: LoginDto) {
     return this.authService.loginAdmin(body);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('forgot-password')
+  @HttpCode(200)
+  forgotPassword(
+    @Body(new ZodValidationPipe(adminForgotPasswordSchema))
+    body: AdminForgotPasswordDto,
+  ) {
+    return this.authService.requestAdminPasswordReset(body);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
+  @Get('reset-password/verify')
+  verifyResetToken(
+    @Query(new ZodValidationPipe(adminResetPasswordVerifyQuerySchema))
+    query: AdminResetPasswordVerifyQueryDto,
+  ) {
+    return this.authService.verifyAdminResetToken(query.token);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('reset-password')
+  @HttpCode(200)
+  resetPassword(
+    @Body(new ZodValidationPipe(adminResetPasswordSchema))
+    body: AdminResetPasswordDto,
+  ) {
+    return this.authService.resetAdminPassword(body);
+  }
+
+  @RequireUserType('admin')
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('change-password')
+  @HttpCode(200)
+  changePassword(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(adminChangePasswordSchema))
+    body: AdminChangePasswordDto,
+  ) {
+    return this.authService.changeAdminPassword(user.id, body);
   }
 
   @Public()

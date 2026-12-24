@@ -86,6 +86,7 @@ export const envSchema = z
     SMTP_USER: optionalNonEmptyString,
     SMTP_PASS: optionalNonEmptyString,
     SMTP_FROM: optionalNonEmptyString,
+    RESEND_API_KEY: optionalNonEmptyString,
 
     AI_GATEWAY_API_KEY: optionalNonEmptyString,
     AI_MODEL: z

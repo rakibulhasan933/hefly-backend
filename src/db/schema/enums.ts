@@ -150,4 +150,6 @@ export const securityEventTypeEnum = pgEnum('security_event_type', [
   'honeypot',
   'order_rejected',
   'login_locked',
+  'admin_password_reset',
+  'admin_password_changed',
 ]);

@@ -20,6 +20,7 @@ import type { AppEnv } from '../config/env.js';
 import type { Database } from '../db/client.js';
 import { InjectDb } from '../db/database.module.js';
 import {
+  adminPasswordResetTokens,
   adminUsers,
   customers,
   emailVerificationTokens,
@@ -30,6 +31,9 @@ import {
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { SettingsService } from '../settings/settings.service.js';
 import type {
+  AdminChangePasswordDto,
+  AdminForgotPasswordDto,
+  AdminResetPasswordDto,
   ForgotPasswordDto,
   LoginDto,
   RefreshTokenDto,
@@ -48,6 +52,7 @@ const LOCKOUT_MAX_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 const VERIFY_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const ADMIN_RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
 
 export type AuthTokensResponse = {
   accessToken: string;
@@ -96,7 +101,9 @@ export class AuthService {
       | 'turnstile_failed'
       | 'honeypot'
       | 'order_rejected'
-      | 'login_locked',
+      | 'login_locked'
+      | 'admin_password_reset'
+      | 'admin_password_changed',
     identifier: string,
     route: string,
   ): Promise<void> {
@@ -715,5 +722,263 @@ export class AuthService {
     }
 
     return { message: 'Signed out successfully.' };
+  }
+
+  async requestAdminPasswordReset(
+    dto: AdminForgotPasswordDto,
+  ): Promise<{ message: string }> {
+    const genericMessage =
+      'If an account exists for that email, a password reset link has been sent.';
+
+    const [admin] = await this.db
+      .select({
+        id: adminUsers.id,
+        name: adminUsers.name,
+        email: adminUsers.email,
+        isActive: adminUsers.isActive,
+      })
+      .from(adminUsers)
+      .where(eq(adminUsers.email, dto.email))
+      .limit(1);
+
+    if (!admin || !admin.isActive) {
+      return { message: genericMessage };
+    }
+
+    const now = new Date();
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = sha256Hex(rawToken);
+    const expiresAt = new Date(now.getTime() + ADMIN_RESET_TOKEN_TTL_MS);
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(adminPasswordResetTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(adminPasswordResetTokens.adminUserId, admin.id),
+            isNull(adminPasswordResetTokens.usedAt),
+          ),
+        );
+
+      await tx.insert(adminPasswordResetTokens).values({
+        adminUserId: admin.id,
+        tokenHash,
+        expiresAt,
+      });
+    });
+
+    const configuredAdminUrl =
+      this.config.get('ADMIN_URL', { infer: true }) || 'http://localhost:3001';
+    const adminOrigin = configuredAdminUrl.replace(/\/+$/, '');
+    const resetUrl = `${adminOrigin}/reset-password?token=${rawToken}`;
+
+    await this.notifications.sendAdminPasswordResetEmail({
+      to: admin.email,
+      name: admin.name,
+      resetUrl,
+    });
+
+    return { message: genericMessage };
+  }
+
+  async verifyAdminResetToken(rawToken: string): Promise<{ valid: boolean }> {
+    const clean = (rawToken || '').trim();
+    if (clean.length < 16) return { valid: false };
+
+    const now = new Date();
+    const [row] = await this.db
+      .select({
+        usedAt: adminPasswordResetTokens.usedAt,
+        expiresAt: adminPasswordResetTokens.expiresAt,
+        adminActive: adminUsers.isActive,
+      })
+      .from(adminPasswordResetTokens)
+      .innerJoin(
+        adminUsers,
+        eq(adminPasswordResetTokens.adminUserId, adminUsers.id),
+      )
+      .where(eq(adminPasswordResetTokens.tokenHash, sha256Hex(clean)))
+      .limit(1);
+
+    return {
+      valid: Boolean(
+        row && row.adminActive && !row.usedAt && row.expiresAt > now,
+      ),
+    };
+  }
+
+  async resetAdminPassword(
+    dto: AdminResetPasswordDto,
+  ): Promise<{ message: string }> {
+    const now = new Date();
+    const tokenHash = sha256Hex(dto.token.trim());
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+
+    await this.db.transaction(async (tx) => {
+      const [tokenRow] = await tx
+        .select({
+          id: adminPasswordResetTokens.id,
+          adminUserId: adminPasswordResetTokens.adminUserId,
+          usedAt: adminPasswordResetTokens.usedAt,
+          expiresAt: adminPasswordResetTokens.expiresAt,
+          adminActive: adminUsers.isActive,
+          adminEmail: adminUsers.email,
+        })
+        .from(adminPasswordResetTokens)
+        .innerJoin(
+          adminUsers,
+          eq(adminPasswordResetTokens.adminUserId, adminUsers.id),
+        )
+        .where(eq(adminPasswordResetTokens.tokenHash, tokenHash))
+        .limit(1);
+
+      if (
+        !tokenRow ||
+        !tokenRow.adminActive ||
+        tokenRow.usedAt ||
+        tokenRow.expiresAt <= now
+      ) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: 'This password reset link is invalid or has expired.',
+          code: 'INVALID_RESET_TOKEN',
+        });
+      }
+
+      await tx
+        .update(adminUsers)
+        .set({ passwordHash, updatedAt: now })
+        .where(eq(adminUsers.id, tokenRow.adminUserId));
+
+      await tx
+        .update(adminPasswordResetTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(adminPasswordResetTokens.adminUserId, tokenRow.adminUserId),
+            isNull(adminPasswordResetTokens.usedAt),
+          ),
+        );
+
+      await tx
+        .update(refreshTokens)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(refreshTokens.userType, 'admin'),
+            eq(refreshTokens.userId, tokenRow.adminUserId),
+            isNull(refreshTokens.revokedAt),
+          ),
+        );
+
+      await tx.insert(securityEvents).values({
+        type: 'admin_password_reset',
+        keyHash: sha256Hex(tokenRow.adminEmail),
+        route: '/api/v1/admin/auth/reset-password',
+      });
+    });
+
+    return {
+      message:
+        'Password updated successfully. Please sign in with your new password.',
+    };
+  }
+
+  async changeAdminPassword(
+    adminId: string,
+    dto: AdminChangePasswordDto,
+  ): Promise<{ message: string; session: AuthTokensResponse }> {
+    const [admin] = await this.db
+      .select({
+        id: adminUsers.id,
+        email: adminUsers.email,
+        role: adminUsers.role,
+        passwordHash: adminUsers.passwordHash,
+        isActive: adminUsers.isActive,
+      })
+      .from(adminUsers)
+      .where(eq(adminUsers.id, adminId))
+      .limit(1);
+
+    if (!admin || !admin.isActive) {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Admin account not found or inactive.',
+        code: 'UNAUTHORIZED',
+      });
+    }
+
+    const currentValid = await bcrypt.compare(
+      dto.currentPassword,
+      admin.passwordHash,
+    );
+    if (!currentValid) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Current password is incorrect.',
+        code: 'INVALID_CURRENT_PASSWORD',
+      });
+    }
+
+    const isSameAsCurrent = await bcrypt.compare(
+      dto.newPassword,
+      admin.passwordHash,
+    );
+    if (isSameAsCurrent) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'New password must be different from your current password.',
+        code: 'PASSWORD_UNCHANGED',
+      });
+    }
+
+    const now = new Date();
+    const newHash = await bcrypt.hash(dto.newPassword, 12);
+
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(adminUsers)
+        .set({ passwordHash: newHash, updatedAt: now })
+        .where(eq(adminUsers.id, admin.id));
+
+      await tx
+        .update(adminPasswordResetTokens)
+        .set({ usedAt: now })
+        .where(
+          and(
+            eq(adminPasswordResetTokens.adminUserId, admin.id),
+            isNull(adminPasswordResetTokens.usedAt),
+          ),
+        );
+
+      await tx
+        .update(refreshTokens)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(refreshTokens.userType, 'admin'),
+            eq(refreshTokens.userId, admin.id),
+            isNull(refreshTokens.revokedAt),
+          ),
+        );
+
+      await tx.insert(securityEvents).values({
+        type: 'admin_password_changed',
+        keyHash: sha256Hex(admin.email),
+        route: '/api/v1/admin/auth/change-password',
+      });
+    });
+
+    const session = await this.issueTokenPair({
+      userId: admin.id,
+      userType: 'admin',
+      role: admin.role,
+    });
+
+    return {
+      message: 'Password changed successfully. Other sessions have been signed out.',
+      session,
+    };
   }
 }

@@ -20,14 +20,20 @@ import {
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import {
   addWishlistSchema,
+  adminAddressIdParamSchema,
+  adminCreateCustomerAddressSchema,
   adminCustomersQuerySchema,
+  adminUpdateCustomerAddressSchema,
   createAddressSchema,
   createReturnRequestSchema,
+  customerKeyParamSchema,
   paginationQuerySchema,
   updateAddressSchema,
   updateProfileSchema,
   type AddWishlistDto,
+  type AdminCreateCustomerAddressDto,
   type AdminCustomersQueryDto,
+  type AdminUpdateCustomerAddressDto,
   type CreateAddressDto,
   type CreateReturnRequestDto,
   type PaginationQueryDto,
@@ -162,7 +168,50 @@ export class AdminCustomersController {
   }
 
   @Get(':id')
-  getOne(@Param('id', new ZodValidationPipe(uuidSchema)) id: string) {
+  getOne(
+    @Param('id', new ZodValidationPipe(customerKeyParamSchema)) id: string,
+  ) {
     return this.customersService.getAdminCustomerById(id);
+  }
+
+  @Post(':customerKey/addresses')
+  addAddress(
+    @Param('customerKey', new ZodValidationPipe(customerKeyParamSchema))
+    customerKey: string,
+    @Body(new ZodValidationPipe(adminCreateCustomerAddressSchema))
+    body: AdminCreateCustomerAddressDto,
+  ) {
+    return this.customersService.createAdminCustomerAddress(customerKey, body);
+  }
+
+  @Patch(':customerKey/addresses/:addressId')
+  updateAddress(
+    @Param('customerKey', new ZodValidationPipe(customerKeyParamSchema))
+    customerKey: string,
+    @Param('addressId', new ZodValidationPipe(adminAddressIdParamSchema))
+    addressId: string,
+    @Body(new ZodValidationPipe(adminUpdateCustomerAddressSchema))
+    body: AdminUpdateCustomerAddressDto,
+  ) {
+    return this.customersService.updateAdminCustomerAddress(
+      customerKey,
+      addressId,
+      body,
+    );
+  }
+
+  @Delete(':customerKey/addresses/:addressId')
+  deleteAddress(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('customerKey', new ZodValidationPipe(customerKeyParamSchema))
+    customerKey: string,
+    @Param('addressId', new ZodValidationPipe(adminAddressIdParamSchema))
+    addressId: string,
+  ) {
+    return this.customersService.deleteAdminCustomerAddress(
+      customerKey,
+      addressId,
+      user.id,
+    );
   }
 }

@@ -1236,3 +1236,59 @@ export interface AdminAiReportAskDto {
   answer: string;
   deterministicMathSummary: string | null;
 }
+
+export interface AdminCustomerAddressDto {
+  id: string;
+  label: string;
+  recipientName: string;
+  recipientPhone: string;
+  phone: string;
+  address: string;
+  addressLine: string;
+  area: string;
+  district: string;
+  zone: DeliveryZone;
+  zoneLabel: 'Inside Dhaka' | 'Outside Dhaka';
+  isDefault: boolean;
+  source: 'manual' | 'order';
+  createdAt: string;
+}
+
+export interface AdminCustomerRowDto {
+  id: string;
+  customerKey: string;
+  isGuest: boolean;
+  name: string;
+  email: string;
+  phone: string | null;
+  emailVerifiedAt: string | null;
+  preferredSize: string | null;
+  createdAt: string;
+  orderCount: number;
+  deliveredCount: number;
+  returnedCount: number;
+  totalSpentPaisa: number;
+  addressCount: number;
+  defaultAddress: AdminCustomerAddressDto | null;
+  addresses: AdminCustomerAddressDto[];
+}
+
+export interface AdminCustomerDetailDto {
+  id: string;
+  customerKey: string;
+  isGuest: boolean;
+  name: string;
+  email: string;
+  phone: string | null;
+  emailVerifiedAt: string | null;
+  preferredSize: string | null;
+  notificationPrefs: {
+    orderEmail: boolean;
+    promoEmail: boolean;
+    smsUpdates: boolean;
+  };
+  createdAt: string;
+  addressCount: number;
+  addresses: AdminCustomerAddressDto[];
+  orders: unknown[];
+}

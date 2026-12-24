@@ -58,6 +58,84 @@ export class NotificationsService {
     }
   }
 
+  async sendAdminPasswordResetEmail(input: {
+    to: string;
+    name: string;
+    resetUrl: string;
+  }): Promise<void> {
+    const resendKey = this.config.get('RESEND_API_KEY', { infer: true });
+    const smtpHost = this.config.get('SMTP_HOST', { infer: true });
+    const smtpFrom =
+      this.config.get('SMTP_FROM', { infer: true }) ||
+      'HeFly Admin <no-reply@hefly.shop>';
+    const isProd =
+      this.config.get('NODE_ENV', { infer: true }) === 'production';
+
+    if (resendKey) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${resendKey}`,
+          },
+          body: JSON.stringify({
+            from: smtpFrom,
+            to: [input.to],
+            subject: 'Reset your HeFly Admin password',
+            text: `Hi ${input.name},\n\nUse this link within 30 minutes to reset your HeFly Admin password:\n${input.resetUrl}\n\nIf you did not request this, ignore this email.`,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        const status = res.ok ? 'sent' : 'failed';
+        await this.db.insert(notificationLog).values({
+          channel: 'email',
+          template: 'admin_password_reset',
+          recipient: input.to,
+          payload: { subject: 'Reset your HeFly Admin password', provider: 'resend' },
+          status,
+          sentAt: res.ok ? new Date() : null,
+          errorMessage: res.ok ? null : `Resend HTTP ${res.status}`,
+        });
+        return;
+      } catch (err) {
+        await this.db.insert(notificationLog).values({
+          channel: 'email',
+          template: 'admin_password_reset',
+          recipient: input.to,
+          payload: { subject: 'Reset your HeFly Admin password', provider: 'resend' },
+          status: 'failed',
+          errorMessage:
+            err instanceof Error ? err.message.slice(0, 180) : 'Resend error',
+        });
+        return;
+      }
+    }
+
+    await this.db.insert(notificationLog).values({
+      channel: 'email',
+      template: 'admin_password_reset',
+      recipient: input.to,
+      payload: { subject: 'Reset your HeFly Admin password' },
+      status: smtpHost ? 'queued' : isProd ? 'failed' : 'logged_dev',
+      sentAt: smtpHost || isProd ? null : new Date(),
+      errorMessage:
+        !smtpHost && isProd
+          ? 'Email provider not configured for password reset'
+          : null,
+    });
+
+    if (!isProd) {
+      this.logger.log(
+        `[dev-mail] admin_password_reset to=${input.to} resetUrl=${input.resetUrl}`,
+      );
+    } else if (!smtpHost) {
+      this.logger.error(
+        '[mail] Email provider is not configured for admin_password_reset; skipped delivery.',
+      );
+    }
+  }
+
   async sendWhatsAppTemplate(input: WhatsAppTemplateInput): Promise<void> {
     let normalizedPhone = input.toPhone.trim();
     try {
