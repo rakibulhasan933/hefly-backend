@@ -15,6 +15,7 @@ import {
   homepageSectionKeyEnum,
   returnStatusEnum,
   returnTypeEnum,
+  reviewSourceEnum,
   reviewStatusEnum,
 } from './enums.js';
 import { carts, orders } from './orders.js';
@@ -34,15 +35,22 @@ export const reviews = pgTable(
     productId: uuid('product_id')
       .notNull()
       .references(() => products.id, { onDelete: 'cascade' }),
-    customerId: uuid('customer_id')
-      .notNull()
-      .references(() => customers.id, { onDelete: 'cascade' }),
+    customerId: uuid('customer_id').references(() => customers.id, {
+      onDelete: 'set null',
+    }),
     orderId: uuid('order_id').references(() => orders.id, {
       onDelete: 'set null',
     }),
     reviewerName: text('reviewer_name').notNull(),
     rating: integer('rating').notNull(),
     text: text('text').notNull(),
+    source: reviewSourceEnum('source').notNull().default('website'),
+    customerCity: text('customer_city'),
+    imageUrls: jsonb('image_urls').$type<string[]>().notNull().default([]),
+    isPinned: boolean('is_pinned').notNull().default(false),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     status: reviewStatusEnum('status').notNull().default('pending'),
     isVerifiedPurchase: boolean('is_verified_purchase')
       .notNull()
@@ -57,6 +65,7 @@ export const reviews = pgTable(
   (t) => [
     index('reviews_product_status_idx').on(t.productId, t.status, t.createdAt),
     index('reviews_status_created_idx').on(t.status, t.createdAt),
+    index('reviews_pinned_idx').on(t.isPinned, t.status, t.reviewedAt),
   ],
 ).enableRLS();
 

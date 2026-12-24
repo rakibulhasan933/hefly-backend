@@ -1,0 +1,1914 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9d5d79bc-6c29-4542-8747-b72673f3f88c",
+  "prevIds": [
+    "3d997601-3f6b-4cba-9a94-ff536835b32e"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "exchange_note_status"
+      ],
+      "writes": [
+        "s|enum|public.exchange_note_status",
+        "n|enum|public.exchange_note_status",
+        "e|enum|public.exchange_note_status",
+        "n|type|public.exchange_note_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "order_source"
+      ],
+      "writes": [
+        "s|enum|public.order_source",
+        "n|enum|public.order_source",
+        "e|enum|public.order_source",
+        "n|type|public.order_source"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "purchase_order_status"
+      ],
+      "writes": [
+        "s|enum|public.purchase_order_status",
+        "n|enum|public.purchase_order_status",
+        "e|enum|public.purchase_order_status",
+        "n|type|public.purchase_order_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "refund_voucher_method"
+      ],
+      "writes": [
+        "s|enum|public.refund_voucher_method",
+        "n|enum|public.refund_voucher_method",
+        "e|enum|public.refund_voucher_method",
+        "n|type|public.refund_voucher_method"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "refund_voucher_status"
+      ],
+      "writes": [
+        "s|enum|public.refund_voucher_status",
+        "n|enum|public.refund_voucher_status",
+        "e|enum|public.refund_voucher_status",
+        "n|type|public.refund_voucher_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "review_source"
+      ],
+      "writes": [
+        "s|enum|public.review_source",
+        "n|enum|public.review_source",
+        "e|enum|public.review_source",
+        "n|type|public.review_source"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "review_status"
+      ],
+      "writes": [
+        "s|enum|public.review_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_sequence",
+      "statementTarget": [
+        "sequence",
+        "public",
+        "exchange_note_seq"
+      ],
+      "writes": [
+        "s|seq|public.exchange_note_seq",
+        "n|seq|public.exchange_note_seq",
+        "e|seq|public.exchange_note_seq",
+        "n|rel|public.exchange_note_seq"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_sequence",
+      "statementTarget": [
+        "sequence",
+        "public",
+        "purchase_order_seq"
+      ],
+      "writes": [
+        "s|seq|public.purchase_order_seq",
+        "n|seq|public.purchase_order_seq",
+        "e|seq|public.purchase_order_seq",
+        "n|rel|public.purchase_order_seq"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_sequence",
+      "statementTarget": [
+        "sequence",
+        "public",
+        "refund_voucher_seq"
+      ],
+      "writes": [
+        "s|seq|public.refund_voucher_seq",
+        "n|seq|public.refund_voucher_seq",
+        "e|seq|public.refund_voucher_seq",
+        "n|rel|public.refund_voucher_seq"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "exchange_notes"
+      ],
+      "writes": [
+        "s|tbl|public.exchange_notes",
+        "n|tbl|public.exchange_notes",
+        "e|tbl|public.exchange_notes",
+        "n|rel|public.exchange_notes",
+        "n|type|public.exchange_notes",
+        "n|rel|public.exchange_notes_pkey",
+        "n|rel|public.exchange_notes_note_number_key"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.return_type",
+        "n|enum|public.exchange_note_status"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "purchase_orders"
+      ],
+      "writes": [
+        "s|tbl|public.purchase_orders",
+        "n|tbl|public.purchase_orders",
+        "e|tbl|public.purchase_orders",
+        "n|rel|public.purchase_orders",
+        "n|type|public.purchase_orders",
+        "n|rel|public.purchase_orders_pkey",
+        "n|rel|public.purchase_orders_po_number_key"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.purchase_order_status"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "refund_vouchers"
+      ],
+      "writes": [
+        "s|tbl|public.refund_vouchers",
+        "n|tbl|public.refund_vouchers",
+        "e|tbl|public.refund_vouchers",
+        "n|rel|public.refund_vouchers",
+        "n|type|public.refund_vouchers",
+        "n|rel|public.refund_vouchers_pkey",
+        "n|rel|public.refund_vouchers_voucher_number_key"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.refund_voucher_method",
+        "n|enum|public.refund_voucher_status"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "orders",
+        "order_source"
+      ],
+      "writes": [
+        "s|col|public.orders.order_source",
+        "n|col|public.orders.order_source",
+        "e|col|public.orders.order_source"
+      ],
+      "reads": [
+        "n|tbl|public.orders",
+        "n|sch|public",
+        "n|enum|public.order_source"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "source"
+      ],
+      "writes": [
+        "s|col|public.reviews.source",
+        "n|col|public.reviews.source",
+        "e|col|public.reviews.source"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public",
+        "n|enum|public.review_source"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "customer_city"
+      ],
+      "writes": [
+        "s|col|public.reviews.customer_city",
+        "n|col|public.reviews.customer_city",
+        "e|col|public.reviews.customer_city"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "image_urls"
+      ],
+      "writes": [
+        "s|col|public.reviews.image_urls",
+        "n|col|public.reviews.image_urls",
+        "e|col|public.reviews.image_urls"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "is_pinned"
+      ],
+      "writes": [
+        "s|col|public.reviews.is_pinned",
+        "n|col|public.reviews.is_pinned",
+        "e|col|public.reviews.is_pinned"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "reviewed_at"
+      ],
+      "writes": [
+        "s|col|public.reviews.reviewed_at",
+        "n|col|public.reviews.reviewed_at",
+        "e|col|public.reviews.reviewed_at"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "alter_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "reviews",
+        "customer_id"
+      ],
+      "writes": [
+        "s|colprop|public.reviews.customer_id.notNull"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public",
+        "n|col|public.reviews.customer_id"
+      ],
+      "sqlHash": "c75c4a07f53c0a73"
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "exchange_notes",
+        "exchange_notes_order_idx"
+      ],
+      "writes": [
+        "s|idx|public.exchange_notes_order_idx",
+        "n|idx|public.exchange_notes_order_idx",
+        "e|idx|public.exchange_notes_order_idx",
+        "n|rel|public.exchange_notes_order_idx"
+      ],
+      "reads": [
+        "n|tbl|public.exchange_notes",
+        "n|sch|public",
+        "n|col|public.exchange_notes.order_id",
+        "n|col|public.exchange_notes.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "purchase_orders",
+        "purchase_orders_status_created_idx"
+      ],
+      "writes": [
+        "s|idx|public.purchase_orders_status_created_idx",
+        "n|idx|public.purchase_orders_status_created_idx",
+        "e|idx|public.purchase_orders_status_created_idx",
+        "n|rel|public.purchase_orders_status_created_idx"
+      ],
+      "reads": [
+        "n|tbl|public.purchase_orders",
+        "n|sch|public",
+        "n|col|public.purchase_orders.status",
+        "n|col|public.purchase_orders.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refund_vouchers",
+        "refund_vouchers_order_idx"
+      ],
+      "writes": [
+        "s|idx|public.refund_vouchers_order_idx",
+        "n|idx|public.refund_vouchers_order_idx",
+        "e|idx|public.refund_vouchers_order_idx",
+        "n|rel|public.refund_vouchers_order_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refund_vouchers",
+        "n|sch|public",
+        "n|col|public.refund_vouchers.order_id",
+        "n|col|public.refund_vouchers.issued_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "refund_vouchers",
+        "refund_vouchers_issued_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.refund_vouchers_issued_at_idx",
+        "n|idx|public.refund_vouchers_issued_at_idx",
+        "e|idx|public.refund_vouchers_issued_at_idx",
+        "n|rel|public.refund_vouchers_issued_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.refund_vouchers",
+        "n|sch|public",
+        "n|col|public.refund_vouchers.issued_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "reviews",
+        "reviews_pinned_idx"
+      ],
+      "writes": [
+        "s|idx|public.reviews_pinned_idx",
+        "n|idx|public.reviews_pinned_idx",
+        "e|idx|public.reviews_pinned_idx",
+        "n|rel|public.reviews_pinned_idx"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public",
+        "n|col|public.reviews.is_pinned",
+        "n|col|public.reviews.status",
+        "n|col|public.reviews.reviewed_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "exchange_notes"
+      ],
+      "writes": [
+        "s|fk|public.exchange_notes.exchange_notes_order_id_orders_id_fkey",
+        "n|fk|public.exchange_notes.exchange_notes_order_id_orders_id_fkey",
+        "e|fk|public.exchange_notes.exchange_notes_order_id_orders_id_fkey",
+        "n|con|public.exchange_notes.exchange_notes_order_id_orders_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.exchange_notes",
+        "n|sch|public",
+        "n|tbl|public.orders",
+        "n|sch|public",
+        "n|col|public.exchange_notes.order_id",
+        "n|col|public.orders.id",
+        "e|uniqueness|public.orders.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "exchange_notes"
+      ],
+      "writes": [
+        "s|fk|public.exchange_notes.exchange_notes_created_by_admin_users_id_fkey",
+        "n|fk|public.exchange_notes.exchange_notes_created_by_admin_users_id_fkey",
+        "e|fk|public.exchange_notes.exchange_notes_created_by_admin_users_id_fkey",
+        "n|con|public.exchange_notes.exchange_notes_created_by_admin_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.exchange_notes",
+        "n|sch|public",
+        "n|tbl|public.admin_users",
+        "n|sch|public",
+        "n|col|public.exchange_notes.created_by",
+        "n|col|public.admin_users.id",
+        "e|uniqueness|public.admin_users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "purchase_orders"
+      ],
+      "writes": [
+        "s|fk|public.purchase_orders.purchase_orders_created_by_admin_users_id_fkey",
+        "n|fk|public.purchase_orders.purchase_orders_created_by_admin_users_id_fkey",
+        "e|fk|public.purchase_orders.purchase_orders_created_by_admin_users_id_fkey",
+        "n|con|public.purchase_orders.purchase_orders_created_by_admin_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.purchase_orders",
+        "n|sch|public",
+        "n|tbl|public.admin_users",
+        "n|sch|public",
+        "n|col|public.purchase_orders.created_by",
+        "n|col|public.admin_users.id",
+        "e|uniqueness|public.admin_users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "refund_vouchers"
+      ],
+      "writes": [
+        "s|fk|public.refund_vouchers.refund_vouchers_order_id_orders_id_fkey",
+        "n|fk|public.refund_vouchers.refund_vouchers_order_id_orders_id_fkey",
+        "e|fk|public.refund_vouchers.refund_vouchers_order_id_orders_id_fkey",
+        "n|con|public.refund_vouchers.refund_vouchers_order_id_orders_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.refund_vouchers",
+        "n|sch|public",
+        "n|tbl|public.orders",
+        "n|sch|public",
+        "n|col|public.refund_vouchers.order_id",
+        "n|col|public.orders.id",
+        "e|uniqueness|public.orders.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "refund_vouchers"
+      ],
+      "writes": [
+        "s|fk|public.refund_vouchers.refund_vouchers_issued_by_admin_users_id_fkey",
+        "n|fk|public.refund_vouchers.refund_vouchers_issued_by_admin_users_id_fkey",
+        "e|fk|public.refund_vouchers.refund_vouchers_issued_by_admin_users_id_fkey",
+        "n|con|public.refund_vouchers.refund_vouchers_issued_by_admin_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.refund_vouchers",
+        "n|sch|public",
+        "n|tbl|public.admin_users",
+        "n|sch|public",
+        "n|col|public.refund_vouchers.issued_by",
+        "n|col|public.admin_users.id",
+        "e|uniqueness|public.admin_users.id"
+      ]
+    },
+    {
+      "statementType": "recreate_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "reviews"
+      ],
+      "writes": [
+        "s|fk|public.reviews.reviews_customer_id_customers_id_fkey",
+        "n|fk|public.reviews.reviews_customer_id_customers_id_fkey",
+        "e|fk|public.reviews.reviews_customer_id_customers_id_fkey",
+        "n|con|public.reviews.reviews_customer_id_customers_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.reviews",
+        "n|sch|public",
+        "n|tbl|public.customers",
+        "n|sch|public",
+        "n|col|public.reviews.customer_id",
+        "n|col|public.customers.id",
+        "e|uniqueness|public.customers.id"
+      ],
+      "sqlHash": "5b207e2dbf5be17e"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "exchange_notes",
+        "isRlsEnabled": true,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "purchase_orders",
+        "isRlsEnabled": true,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refund_vouchers",
+        "isRlsEnabled": true,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "exchange_note_status",
+        "values": [
+          "open",
+          "in_transit",
+          "completed",
+          "cancelled"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "order_source",
+        "values": [
+          "website",
+          "facebook",
+          "whatsapp",
+          "instagram",
+          "phone",
+          "walkin"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "purchase_order_status",
+        "values": [
+          "draft",
+          "sent",
+          "received",
+          "cancelled"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refund_voucher_method",
+        "values": [
+          "bkash",
+          "nagad",
+          "rocket",
+          "bank",
+          "cash"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refund_voucher_status",
+        "values": [
+          "issued",
+          "void"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "review_source",
+        "values": [
+          "website",
+          "facebook",
+          "instagram",
+          "whatsapp",
+          "store"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "note_number",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'EX-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('exchange_note_seq')::text, 4, '0')",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "order_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "type",
+        "type": "return_type",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'exchange'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "returned_items",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "replacement_items",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "extra_delivery_fee",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "adjustment_amount",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "net_difference",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "status",
+        "type": "exchange_note_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'open'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "note",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "orders",
+        "name": "order_source",
+        "type": "order_source",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'website'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "po_number",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'PO-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('purchase_order_seq')::text, 4, '0')",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "supplier_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "supplier_phone",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "supplier_address",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "expected_date",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "items",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "subtotal",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "shipping_cost",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "grand_total",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "terms",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "note",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "status",
+        "type": "purchase_order_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'draft'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "created_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "voucher_number",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'RV-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('refund_voucher_seq')::text, 4, '0')",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "order_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "method",
+        "type": "refund_voucher_method",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "account_ref",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "transaction_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "amount",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "note",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "issued_by",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "issued_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "status",
+        "type": "refund_voucher_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'issued'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "source",
+        "type": "review_source",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'website'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "customer_city",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "image_urls",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "is_pinned",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "reviewed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "exchange_notes_order_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "order_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "purchase_orders_status_created_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_order_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "order_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "issued_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_issued_at_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "issued_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "reviews",
+        "name": "reviews_pinned_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "is_pinned",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "reviewed_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "exchange_notes_order_id_orders_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "order_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "orders",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "exchange_notes_created_by_admin_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "admin_users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "purchase_orders_created_by_admin_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "created_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "admin_users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_order_id_orders_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "order_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "orders",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_issued_by_admin_users_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "issued_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "admin_users",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "exchange_notes_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "purchase_orders_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "exchange_notes",
+        "name": "exchange_notes_note_number_key",
+        "nameExplicit": false,
+        "columns": [
+          "note_number"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "purchase_orders",
+        "name": "purchase_orders_po_number_key",
+        "nameExplicit": false,
+        "columns": [
+          "po_number"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "refund_vouchers",
+        "name": "refund_vouchers_voucher_number_key",
+        "nameExplicit": false,
+        "columns": [
+          "voucher_number"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "exchange_note_seq",
+        "incrementBy": "1",
+        "minValue": "1",
+        "maxValue": "9223372036854775807",
+        "startWith": "1001",
+        "cacheSize": 1,
+        "cycle": false,
+        "entityType": "sequences"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "purchase_order_seq",
+        "incrementBy": "1",
+        "minValue": "1",
+        "maxValue": "9223372036854775807",
+        "startWith": "1001",
+        "cacheSize": 1,
+        "cycle": false,
+        "entityType": "sequences"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "refund_voucher_seq",
+        "incrementBy": "1",
+        "minValue": "1",
+        "maxValue": "9223372036854775807",
+        "startWith": "1001",
+        "cacheSize": 1,
+        "cycle": false,
+        "entityType": "sequences"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"review_status\"]",
+      "set": {
+        "values": [
+          "pending",
+          "approved",
+          "rejected",
+          "published",
+          "hidden"
+        ]
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"reviews\",\"customer_id\"]",
+      "set": {
+        "notNull": false
+      }
+    },
+    {
+      "op": "alter",
+      "key": "fks\u0000[\"public\",\"reviews\",\"reviews_customer_id_customers_id_fkey\"]",
+      "set": {
+        "onDelete": "SET NULL"
+      }
+    }
+  ]
+}

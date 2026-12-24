@@ -5,6 +5,7 @@ import { CouponsModule } from '../coupons/coupons.module.js';
 import { MarketingModule } from '../marketing/marketing.module.js';
 import { NotificationsModule } from '../notifications/notifications.module.js';
 import { SettingsModule } from '../settings/settings.module.js';
+import { AdminFulfillmentController } from './admin-fulfillment.controller.js';
 import { AdminOrdersController } from './admin-orders.controller.js';
 import { CourierWebhookController } from './courier-webhook.controller.js';
 import { OrdersController } from './orders.controller.js';
@@ -22,6 +23,7 @@ import { OrdersService } from './orders.service.js';
   controllers: [
     OrdersController,
     AdminOrdersController,
+    AdminFulfillmentController,
     CourierWebhookController,
   ],
   providers: [OrdersService],

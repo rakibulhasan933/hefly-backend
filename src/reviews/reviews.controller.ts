@@ -1,7 +1,9 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -21,12 +23,14 @@ import {
 } from '../common/decorators/roles.decorator.js';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe.js';
 import {
+  adminCreateReviewSchema,
+  adminUpdateReviewSchema,
   createReviewSchema,
   listAdminReviewsQuerySchema,
-  moderateReviewSchema,
+  type AdminCreateReviewDto,
+  type AdminUpdateReviewDto,
   type CreateReviewDto,
   type ListAdminReviewsQueryDto,
-  type ModerateReviewDto,
 } from './reviews.service.js';
 import { ReviewsService } from './reviews.service.js';
 
@@ -90,11 +94,32 @@ export class ReviewsController {
 
   @RequireUserType('admin')
   @RequireAdminRoles('owner', 'manager')
-  @Patch('admin/reviews/:id')
-  moderateReview(
-    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
-    @Body(new ZodValidationPipe(moderateReviewSchema)) body: ModerateReviewDto,
+  @Post('admin/reviews')
+  createAdminReview(
+    @Body(new ZodValidationPipe(adminCreateReviewSchema))
+    body: AdminCreateReviewDto,
   ) {
-    return this.reviewsService.moderateReview(id, body);
+    return this.reviewsService.createAdminReview(body);
+  }
+
+  @RequireUserType('admin')
+  @RequireAdminRoles('owner', 'manager')
+  @Patch('admin/reviews/:id')
+  updateAdminReview(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+    @Body(new ZodValidationPipe(adminUpdateReviewSchema))
+    body: AdminUpdateReviewDto,
+  ) {
+    return this.reviewsService.updateAdminReview(id, body);
+  }
+
+  @RequireUserType('admin')
+  @RequireAdminRoles('owner', 'manager')
+  @Delete('admin/reviews/:id')
+  @HttpCode(200)
+  deleteAdminReview(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+  ) {
+    return this.reviewsService.deleteAdminReview(id);
   }
 }

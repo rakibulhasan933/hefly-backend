@@ -76,6 +76,20 @@ export const relations = defineRelations(schema, (r) => ({
     statusHistory: r.many.orderStatusHistory(),
     payments: r.many.payments(),
     returnRequests: r.many.returnRequests(),
+    exchangeNotes: r.many.exchangeNotes(),
+    refundVouchers: r.many.refundVouchers(),
+  },
+  exchangeNotes: {
+    order: r.one.orders({
+      from: r.exchangeNotes.orderId,
+      to: r.orders.id,
+    }),
+  },
+  refundVouchers: {
+    order: r.one.orders({
+      from: r.refundVouchers.orderId,
+      to: r.orders.id,
+    }),
   },
   orderItems: {
     order: r.one.orders({

@@ -16,10 +16,16 @@ import { productVariants, products } from './catalog.js';
 import {
   couponTypeEnum,
   deliveryZoneEnum,
+  exchangeNoteStatusEnum,
   orderActorEnum,
+  orderSourceEnum,
   orderStatusEnum,
   paymentMethodEnum,
   paymentStatusEnum,
+  purchaseOrderStatusEnum,
+  refundVoucherMethodEnum,
+  refundVoucherStatusEnum,
+  returnTypeEnum,
 } from './enums.js';
 
 export type CampaignSource = {
@@ -155,6 +161,7 @@ export const orders = pgTable(
     couponId: uuid('coupon_id').references(() => coupons.id, {
       onDelete: 'set null',
     }),
+    orderSource: orderSourceEnum('order_source').notNull().default('website'),
     idempotencyKey: text('idempotency_key').unique(),
     campaignSource: jsonb('campaign_source').$type<CampaignSource | null>(),
     courierProvider: text('courier_provider'),
@@ -268,4 +275,145 @@ export const payments = pgTable(
       .on(t.method, t.providerRef)
       .where(sql`${t.providerRef} is not null`),
   ],
+).enableRLS();
+
+export type ExchangeNoteItemPayload = {
+  sku?: string | null;
+  productName: string;
+  variantLabel: string;
+  qty: number;
+  unitPrice: number;
+};
+
+export type PurchaseOrderItemPayload = {
+  variantId?: string | null;
+  sku: string;
+  productName: string;
+  variantLabel: string;
+  size: string;
+  qty: number;
+  unitCost: number;
+  lineTotal: number;
+};
+
+export const exchangeNoteSeq = pgSequence('exchange_note_seq', {
+  startWith: 1001,
+  increment: 1,
+});
+
+export const refundVoucherSeq = pgSequence('refund_voucher_seq', {
+  startWith: 1001,
+  increment: 1,
+});
+
+export const purchaseOrderSeq = pgSequence('purchase_order_seq', {
+  startWith: 1001,
+  increment: 1,
+});
+
+export const exchangeNotes = pgTable(
+  'exchange_notes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    noteNumber: text('note_number')
+      .notNull()
+      .unique()
+      .default(
+        sql`'EX-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('exchange_note_seq')::text, 4, '0')`,
+      ),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    type: returnTypeEnum('type').notNull().default('exchange'),
+    reason: text('reason').notNull(),
+    returnedItems: jsonb('returned_items')
+      .$type<ExchangeNoteItemPayload[]>()
+      .notNull(),
+    replacementItems: jsonb('replacement_items')
+      .$type<ExchangeNoteItemPayload[]>()
+      .notNull()
+      .default([]),
+    extraDeliveryFee: integer('extra_delivery_fee').notNull().default(0),
+    adjustmentAmount: integer('adjustment_amount').notNull().default(0),
+    netDifference: integer('net_difference').notNull().default(0),
+    status: exchangeNoteStatusEnum('status').notNull().default('open'),
+    note: text('note'),
+    createdBy: uuid('created_by').references(() => adminUsers.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index('exchange_notes_order_idx').on(t.orderId, t.createdAt)],
+).enableRLS();
+
+export const refundVouchers = pgTable(
+  'refund_vouchers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    voucherNumber: text('voucher_number')
+      .notNull()
+      .unique()
+      .default(
+        sql`'RV-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('refund_voucher_seq')::text, 4, '0')`,
+      ),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    method: refundVoucherMethodEnum('method').notNull(),
+    accountRef: text('account_ref').notNull(),
+    transactionId: text('transaction_id'),
+    amount: integer('amount').notNull(),
+    reason: text('reason').notNull(),
+    note: text('note'),
+    issuedBy: uuid('issued_by').references(() => adminUsers.id, {
+      onDelete: 'set null',
+    }),
+    issuedAt: timestamp('issued_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    status: refundVoucherStatusEnum('status').notNull().default('issued'),
+  },
+  (t) => [
+    index('refund_vouchers_order_idx').on(t.orderId, t.issuedAt),
+    index('refund_vouchers_issued_at_idx').on(t.issuedAt),
+  ],
+).enableRLS();
+
+export const purchaseOrders = pgTable(
+  'purchase_orders',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    poNumber: text('po_number')
+      .notNull()
+      .unique()
+      .default(
+        sql`'PO-' || to_char(now() AT TIME ZONE 'Asia/Dhaka', 'YYYY') || '-' || lpad(nextval('purchase_order_seq')::text, 4, '0')`,
+      ),
+    supplierName: text('supplier_name').notNull(),
+    supplierPhone: text('supplier_phone'),
+    supplierAddress: text('supplier_address'),
+    expectedDate: timestamp('expected_date', { withTimezone: true }),
+    items: jsonb('items').$type<PurchaseOrderItemPayload[]>().notNull(),
+    subtotal: integer('subtotal').notNull().default(0),
+    shippingCost: integer('shipping_cost').notNull().default(0),
+    grandTotal: integer('grand_total').notNull().default(0),
+    terms: text('terms'),
+    note: text('note'),
+    status: purchaseOrderStatusEnum('status').notNull().default('draft'),
+    createdBy: uuid('created_by').references(() => adminUsers.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index('purchase_orders_status_created_idx').on(t.status, t.createdAt)],
 ).enableRLS();

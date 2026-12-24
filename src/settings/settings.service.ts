@@ -81,6 +81,30 @@ const DEFAULT_AI_ASSISTANT = {
   enabled: true,
 };
 
+const DEFAULT_BRAND = {
+  siteName: 'HeFly',
+  siteTagline: 'Everyday Menswear Built Right.',
+  headerLogoUrl: null as string | null,
+  footerLogoUrl: null as string | null,
+  faviconUrl: null as string | null,
+  ogImageUrl: null as string | null,
+  announcementText: '',
+};
+
+function mergeBrand(
+  raw: Partial<typeof DEFAULT_BRAND> | undefined,
+): typeof DEFAULT_BRAND {
+  return {
+    siteName: raw?.siteName?.trim() || DEFAULT_BRAND.siteName,
+    siteTagline: raw?.siteTagline?.trim() ?? DEFAULT_BRAND.siteTagline,
+    headerLogoUrl: raw?.headerLogoUrl ?? null,
+    footerLogoUrl: raw?.footerLogoUrl ?? null,
+    faviconUrl: raw?.faviconUrl ?? null,
+    ogImageUrl: raw?.ogImageUrl ?? null,
+    announcementText: raw?.announcementText ?? '',
+  };
+}
+
 export type StoredMarketingSetting = {
   gtmContainerId: string;
   metaPixelId: string;
@@ -159,6 +183,9 @@ export class SettingsService {
     const aiAssistant =
       (map.get('ai_assistant') as typeof DEFAULT_AI_ASSISTANT) ??
       DEFAULT_AI_ASSISTANT;
+    const brand = mergeBrand(
+      map.get('brand') as Partial<typeof DEFAULT_BRAND> | undefined,
+    );
     const marketing = {
       ...DEFAULT_MARKETING_SETTING,
       ...(map.get('marketing') as Partial<StoredMarketingSetting> | undefined),
@@ -173,6 +200,7 @@ export class SettingsService {
         envTurnstile && orderProtection.turnstileEnabled,
       ),
       aiAssistantEnabled: aiAssistant.enabled ?? true,
+      brand,
       tracking: {
         gtmContainerId: marketing.gtmContainerId || '',
         metaPixelId: marketing.metaPixelId || '',
@@ -221,9 +249,20 @@ export class SettingsService {
         result[row.key] = mergeShopContact(
           row.value as Partial<typeof DEFAULT_SHOP_CONTACT>,
         );
+      } else if (
+        row.key === 'brand' &&
+        row.value &&
+        typeof row.value === 'object'
+      ) {
+        result[row.key] = mergeBrand(
+          row.value as Partial<typeof DEFAULT_BRAND>,
+        );
       } else {
         result[row.key] = row.value;
       }
+    }
+    if (!result.brand) {
+      result.brand = DEFAULT_BRAND;
     }
     return result;
   }
@@ -297,6 +336,8 @@ export class SettingsService {
       '/cart',
       '/checkout',
       '/contact',
+      '/track-order',
+      '/order-success',
     ]);
     return this.getAllSettings();
   }

@@ -27,7 +27,7 @@ const MAX_BASE64_LENGTH = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4 + 256;
 
 const signedUploadSchema = z.object({
   folder: z
-    .enum(['products', 'categories', 'banners', 'misc'])
+    .enum(['products', 'categories', 'banners', 'brand', 'misc'])
     .default('products'),
   contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
   maxSizeBytes: z
@@ -41,7 +41,7 @@ type SignedUploadDto = z.infer<typeof signedUploadSchema>;
 
 const directUploadSchema = z.object({
   folder: z
-    .enum(['products', 'categories', 'banners', 'misc'])
+    .enum(['products', 'categories', 'banners', 'brand', 'misc'])
     .default('products'),
   fileName: z.string().trim().min(1).max(120),
   contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),

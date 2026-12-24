@@ -57,17 +57,51 @@ export function sanitizeGoogleMapsEmbedInput(
 
   const host = parsed.hostname.toLowerCase();
   const path = parsed.pathname.toLowerCase();
-  const isAllowedEmbed =
-    (host === 'www.google.com' && path.startsWith('/maps/embed')) ||
-    (host === 'maps.google.com' && path.startsWith('/maps'));
-
-  if (!isAllowedEmbed) {
+  const allowedHosts = new Set([
+    'www.google.com',
+    'google.com',
+    'maps.google.com',
+  ]);
+  if (!allowedHosts.has(host)) {
     throw new Error(
-      'Only Google Maps embed URLs (www.google.com/maps/embed or maps.google.com/maps) are allowed',
+      'Only Google Maps embed URLs (www.google.com/maps/embed or maps.google.com) are allowed',
     );
   }
 
-  return parsed.toString();
+  if (path.startsWith('/maps/embed')) {
+    return parsed.toString();
+  }
+
+  if (parsed.searchParams.get('output') === 'embed') {
+    return parsed.toString();
+  }
+
+  // Convert standard Google Maps query/place share URLs safely to output=embed
+  const qParam =
+    parsed.searchParams.get('q') || parsed.searchParams.get('query');
+  if (qParam) {
+    return `https://www.google.com/maps?q=${encodeURIComponent(qParam)}&output=embed`;
+  }
+
+  const placeMatch = parsed.pathname.match(/\/maps\/place\/([^/]+)/i);
+  if (placeMatch?.[1]) {
+    const placeName = decodeURIComponent(placeMatch[1]).replace(/\+/g, ' ');
+    return `https://www.google.com/maps?q=${encodeURIComponent(placeName)}&output=embed`;
+  }
+
+  const atMatch = parsed.pathname.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (atMatch) {
+    return `https://www.google.com/maps?q=${atMatch[1]},${atMatch[2]}&output=embed`;
+  }
+
+  if (path.startsWith('/maps')) {
+    parsed.searchParams.set('output', 'embed');
+    return parsed.toString();
+  }
+
+  throw new Error(
+    'Only Google Maps embed URLs (www.google.com/maps/embed or maps.google.com/maps) are allowed',
+  );
 }
 
 export function sanitizeGoogleMapsDirectionsInput(
@@ -199,6 +233,57 @@ export const aiAssistantSettingSchema = z.object({
   enabled: z.boolean(),
 });
 
+const optionalBrandAssetUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .nullable()
+  .optional()
+  .transform((val, ctx) => {
+    if (!val) return null;
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith('/brand/') || trimmed.startsWith('/demo/')) {
+      return trimmed;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Brand asset URL must use HTTPS or a /brand/ path',
+        });
+        return z.NEVER;
+      }
+      return parsed.toString();
+    } catch {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Enter a valid HTTPS URL or /brand/ path',
+      });
+      return z.NEVER;
+    }
+  });
+
+export const brandSettingSchema = z.object({
+  siteName: z.string().trim().min(1).max(80).default('HeFly'),
+  siteTagline: z
+    .string()
+    .trim()
+    .max(160)
+    .default('Everyday Menswear Built Right.'),
+  headerLogoUrl: optionalBrandAssetUrlSchema.default(null),
+  footerLogoUrl: optionalBrandAssetUrlSchema.default(null),
+  faviconUrl: optionalBrandAssetUrlSchema.default(null),
+  ogImageUrl: optionalBrandAssetUrlSchema.default(null),
+  announcementText: z
+    .string()
+    .trim()
+    .max(160)
+    .default('')
+    .transform((v) => v.replace(/up\s+to\s+30%\s+off/gi, '').trim()),
+});
+
 export const marketingSettingSchema = z.object({
   gtmContainerId: z.string().trim().max(40).default(''),
   metaPixelId: z.string().trim().max(40).default(''),
@@ -220,6 +305,7 @@ export const updateSettingsSchema = z
     shop_contact: shopContactSettingSchema.optional(),
     inventory: inventorySettingSchema.optional(),
     ai_assistant: aiAssistantSettingSchema.optional(),
+    brand: brandSettingSchema.optional(),
     marketing: marketingSettingSchema.optional(),
     order_protection: orderProtectionSettingSchema.optional(),
   })

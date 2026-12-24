@@ -24,6 +24,7 @@ import crypto from 'node:crypto';
 import { AbuseService } from '../abuse/abuse.service.js';
 import {
   normalizeBdPhone,
+  type AdminCustomerHistorySummaryDto,
   type CourierAssignProvider,
   type DeliveryZone,
   type OrderStatus,
@@ -44,6 +45,7 @@ import { InjectDb } from '../db/database.module.js';
 import {
   coupons,
   customers,
+  exchangeNotes,
   orderItems,
   orders,
   orderStatusHistory,
@@ -51,6 +53,7 @@ import {
   productImages,
   products,
   productVariants,
+  refundVouchers,
   stockMovements,
 } from '../db/schema/index.js';
 import { SettingsService } from '../settings/settings.service.js';
@@ -61,9 +64,16 @@ import type {
   AssignCourierDto,
   ConfirmCallDto,
   CourierWebhookBodyDto,
+  CreateExchangeNoteDto,
+  CreateManualOrderDto,
   CreateOrderDto,
+  CreateRefundVoucherDto,
+  ListRefundVouchersQueryDto,
   MarkFakeDto,
+  PickListOrdersDto,
+  PrintBatchOrdersDto,
   TrackOrderQueryDto,
+  UpdateExchangeNoteDto,
   UpdateOrderStatusDto,
   VerifyBkashDto,
 } from './orders.schemas.js';
@@ -102,7 +112,9 @@ function resolveDeliveryZoneFromCity(
 ): DeliveryZone {
   if (explicitZone) return explicitZone;
   const normalized = city.trim().toLowerCase();
-  return normalized === 'dhaka' || normalized === 'dhaka city'
+  return normalized === 'dhaka' ||
+    normalized === 'dhaka city' ||
+    normalized === 'inside dhaka'
     ? 'inside_dhaka'
     : 'outside_dhaka';
 }
@@ -197,12 +209,16 @@ export class OrdersService {
       dto.addressLine,
     );
 
-    const resolvedCity = (dto.city || dto.district || 'Dhaka').trim();
-    const resolvedArea = (dto.area || '').trim();
     const resolvedZone = resolveDeliveryZoneFromCity(
-      resolvedCity,
+      dto.city || dto.district || '',
       dto.deliveryZone,
     );
+    const resolvedCity = (
+      dto.city ||
+      dto.district ||
+      (resolvedZone === 'inside_dhaka' ? 'Inside Dhaka' : 'Outside Dhaka')
+    ).trim();
+    const resolvedArea = (dto.area || '').trim();
 
     const protection = await this.abuseService.getOrderProtectionConfig();
     const ipHash = this.abuseService.computeIpHash(params.clientIp);
@@ -751,12 +767,14 @@ export class OrdersService {
         nameSnapshot: orderItems.nameSnapshot,
         size: orderItems.size,
         colour: orderItems.colour,
+        sku: productVariants.sku,
         unitPrice: orderItems.unitPrice,
         qty: orderItems.qty,
         lineTotal: orderItems.lineTotal,
         imageUrlSnapshot: orderItems.imageUrlSnapshot,
       })
       .from(orderItems)
+      .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
       .where(eq(orderItems.orderId, order.id));
 
     return {
@@ -826,12 +844,14 @@ export class OrdersService {
           nameSnapshot: orderItems.nameSnapshot,
           size: orderItems.size,
           colour: orderItems.colour,
+          sku: productVariants.sku,
           unitPrice: orderItems.unitPrice,
           qty: orderItems.qty,
           lineTotal: orderItems.lineTotal,
           imageUrlSnapshot: orderItems.imageUrlSnapshot,
         })
         .from(orderItems)
+        .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
         .where(eq(orderItems.orderId, order.id)),
       this.db
         .select({
@@ -846,11 +866,21 @@ export class OrdersService {
         .orderBy(asc(orderStatusHistory.createdAt)),
     ]);
 
+    const receiptToken = signOrderReceiptToken(
+      this.abuseService.getFormSecret(),
+      order.orderNumber,
+    );
+
     return {
       orderNumber: order.orderNumber,
       status: order.status,
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
+      deliveryZone: order.deliveryZone,
+      shippingName: order.shippingSnapshot.recipientName,
+      maskedPhone: this.maskPhone(order.phoneNormalized),
+      shippingAddress: formatShippingAddress(order.shippingSnapshot),
+      receiptToken,
       subtotal: order.subtotal,
       deliveryCharge: order.deliveryCharge,
       discountTotal: order.discountTotal,
@@ -918,6 +948,182 @@ export class OrdersService {
     };
   }
 
+  private async computeCustomerHistoriesByPhone(
+    orderRows: Array<{
+      id: string;
+      phoneNormalized: string;
+      riskScore: number;
+      needsReview: boolean;
+    }>,
+  ): Promise<Map<string, AdminCustomerHistorySummaryDto>> {
+    const result = new Map<string, AdminCustomerHistorySummaryDto>();
+    if (orderRows.length === 0) return result;
+
+    const phones = Array.from(
+      new Set(orderRows.map((o) => o.phoneNormalized).filter(Boolean)),
+    );
+    const allPhoneOrders =
+      phones.length > 0
+        ? await this.db
+            .select({
+              id: orders.id,
+              phoneNormalized: orders.phoneNormalized,
+              status: orders.status,
+            })
+            .from(orders)
+            .where(inArray(orders.phoneNormalized, phones))
+        : [];
+
+    for (const order of orderRows) {
+      const prior = allPhoneOrders.filter(
+        (p) => p.phoneNormalized === order.phoneNormalized && p.id !== order.id,
+      );
+      const deliveredCount = prior.filter((p) => p.status === 'delivered').length;
+      const returnedCount = prior.filter(
+        (p) => p.status === 'returned' || p.status === 'delivery_failed',
+      ).length;
+      const cancelledCount = prior.filter((p) => p.status === 'cancelled').length;
+      const totalOrders = prior.length + 1;
+
+      let badge: AdminCustomerHistorySummaryDto['badge'] = 'first_time';
+      let badgeLabel = 'First-Time Buyer';
+      let internalNote =
+        'First-time phone on record. Standard confirmation call recommended.';
+
+      if (
+        returnedCount >= 2 ||
+        (returnedCount >= 1 && deliveredCount === 0) ||
+        order.riskScore >= 60
+      ) {
+        badge = 'high_return_risk';
+        badgeLabel = 'High Return Risk';
+        internalNote = `${returnedCount} prior returned/failed order(s), ${deliveredCount} delivered. Verify full address & COD readiness before dispatch.`;
+      } else if (deliveredCount >= 2 && returnedCount === 0) {
+        badge = 'repeat_vip';
+        badgeLabel = 'Repeat VIP';
+        internalNote = `Trusted repeat buyer with ${deliveredCount} prior delivered order(s) and 0 returns.`;
+      } else if (
+        order.riskScore >= 30 ||
+        order.needsReview ||
+        cancelledCount >= 1 ||
+        returnedCount >= 1
+      ) {
+        badge = 'verify_call';
+        badgeLabel = 'Verify Call';
+        internalNote = `${deliveredCount} delivered / ${returnedCount} returned / ${cancelledCount} cancelled previously. Confirm delivery landmark before shipping.`;
+      } else if (deliveredCount === 1) {
+        badge = 'repeat_vip';
+        badgeLabel = 'Repeat Buyer';
+        internalNote = '1 prior delivered order with zero returns.';
+      }
+
+      result.set(order.id, {
+        totalOrders,
+        deliveredCount,
+        returnedCount,
+        cancelledCount,
+        badge,
+        badgeLabel,
+        internalNote,
+      });
+    }
+    return result;
+  }
+
+  async getOrdersPrintBatch(dto: PrintBatchOrdersDto) {
+    const conditions = [];
+    if (dto.orderIds && dto.orderIds.length > 0) {
+      conditions.push(inArray(orders.id, dto.orderIds.slice(0, 100)));
+    } else {
+      if (dto.status) conditions.push(eq(orders.status, dto.status));
+      if (dto.needsReview !== undefined) {
+        conditions.push(eq(orders.needsReview, dto.needsReview));
+      }
+      if (dto.date) {
+        const start = new Date(`${dto.date}T00:00:00.000+06:00`);
+        const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+        conditions.push(gte(orders.createdAt, start), lt(orders.createdAt, end));
+      }
+      if (dto.q) {
+        const term = `%${dto.q}%`;
+        conditions.push(
+          or(
+            ilike(orders.orderNumber, term),
+            ilike(orders.phoneNormalized, term),
+            sql`${orders.shippingSnapshot}->>'recipientName' ilike ${term}`,
+          )!,
+        );
+      }
+      if (dto.courier && dto.courier !== 'all') {
+        const courierTerm = `%${dto.courier.trim()}%`;
+        conditions.push(
+          or(
+            ilike(orders.courierName, courierTerm),
+            ilike(orders.courierProvider, courierTerm),
+          )!,
+        );
+      }
+    }
+
+    const whereClause = conditions.length ? and(...conditions) : undefined;
+    const orderRows = await this.db
+      .select()
+      .from(orders)
+      .where(whereClause)
+      .orderBy(desc(orders.createdAt))
+      .limit(Math.min(100, dto.limit ?? 100));
+
+    if (orderRows.length === 0) {
+      return [];
+    }
+
+    const orderIds = orderRows.map((o) => o.id);
+    const [allItems, historyMap] = await Promise.all([
+      this.db
+        .select({
+          id: orderItems.id,
+          orderId: orderItems.orderId,
+          productId: orderItems.productId,
+          variantId: orderItems.variantId,
+          nameSnapshot: orderItems.nameSnapshot,
+          size: orderItems.size,
+          colour: orderItems.colour,
+          sku: productVariants.sku,
+          unitPrice: orderItems.unitPrice,
+          qty: orderItems.qty,
+          lineTotal: orderItems.lineTotal,
+          imageUrlSnapshot: orderItems.imageUrlSnapshot,
+        })
+        .from(orderItems)
+        .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
+        .where(inArray(orderItems.orderId, orderIds)),
+      this.computeCustomerHistoriesByPhone(orderRows),
+    ]);
+
+    const itemsByOrder = new Map<string, typeof allItems>();
+    for (const item of allItems) {
+      const list = itemsByOrder.get(item.orderId) ?? [];
+      list.push(item);
+      itemsByOrder.set(item.orderId, list);
+    }
+
+    const rowMap = new Map(orderRows.map((o) => [o.id, o]));
+    const orderedRows =
+      dto.orderIds && dto.orderIds.length > 0
+        ? dto.orderIds
+            .map((id) => rowMap.get(id))
+            .filter((o): o is NonNullable<typeof o> => Boolean(o))
+        : orderRows;
+
+    return orderedRows.map((order) => ({
+      ...order,
+      customerHistory: historyMap.get(order.id),
+      items: (itemsByOrder.get(order.id) ?? []).map(({ orderId: _oid, ...rest }) => rest),
+      statusHistory: [],
+      payments: [],
+    }));
+  }
+
   async getAdminOrderById(id: string) {
     const [order] = await this.db
       .select()
@@ -933,10 +1139,24 @@ export class OrdersService {
       });
     }
 
-    const [items, history, paymentRows] = await Promise.all([
+    const [items, history, paymentRows, historyMap] = await Promise.all([
       this.db
-        .select()
+        .select({
+          id: orderItems.id,
+          orderId: orderItems.orderId,
+          productId: orderItems.productId,
+          variantId: orderItems.variantId,
+          nameSnapshot: orderItems.nameSnapshot,
+          size: orderItems.size,
+          colour: orderItems.colour,
+          sku: productVariants.sku,
+          unitPrice: orderItems.unitPrice,
+          qty: orderItems.qty,
+          lineTotal: orderItems.lineTotal,
+          imageUrlSnapshot: orderItems.imageUrlSnapshot,
+        })
         .from(orderItems)
+        .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
         .where(eq(orderItems.orderId, order.id)),
       this.db
         .select()
@@ -948,9 +1168,16 @@ export class OrdersService {
         .from(payments)
         .where(eq(payments.orderId, order.id))
         .orderBy(desc(payments.createdAt)),
+      this.computeCustomerHistoriesByPhone([order]),
     ]);
 
-    return { ...order, items, statusHistory: history, payments: paymentRows };
+    return {
+      ...order,
+      customerHistory: historyMap.get(order.id),
+      items,
+      statusHistory: history,
+      payments: paymentRows,
+    };
   }
 
   async logConfirmationCall(
@@ -1670,5 +1897,653 @@ export class OrdersService {
     });
 
     return { ok: true, status: mappedStatus };
+  }
+
+  // ================= WAREHOUSE PICK LIST =================
+
+  async getOrdersPickList(dto: PickListOrdersDto) {
+    const conditions = [];
+    if (dto.orderIds && dto.orderIds.length > 0) {
+      conditions.push(inArray(orders.id, dto.orderIds.slice(0, 200)));
+    } else {
+      if (dto.status) conditions.push(eq(orders.status, dto.status));
+      if (dto.needsReview !== undefined) {
+        conditions.push(eq(orders.needsReview, dto.needsReview));
+      }
+      if (dto.date) {
+        const start = new Date(`${dto.date}T00:00:00.000+06:00`);
+        const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+        conditions.push(gte(orders.createdAt, start), lt(orders.createdAt, end));
+      }
+      if (dto.q) {
+        const term = `%${dto.q}%`;
+        conditions.push(
+          or(
+            ilike(orders.orderNumber, term),
+            ilike(orders.phoneNormalized, term),
+            sql`${orders.shippingSnapshot}->>'recipientName' ilike ${term}`,
+          )!,
+        );
+      }
+      if (dto.courier && dto.courier !== 'all') {
+        const courierTerm = `%${dto.courier.trim()}%`;
+        conditions.push(
+          or(
+            ilike(orders.courierName, courierTerm),
+            ilike(orders.courierProvider, courierTerm),
+          )!,
+        );
+      }
+    }
+
+    const whereClause = conditions.length ? and(...conditions) : undefined;
+    const orderRows = await this.db
+      .select({ id: orders.id, orderNumber: orders.orderNumber })
+      .from(orders)
+      .where(whereClause)
+      .orderBy(desc(orders.createdAt))
+      .limit(Math.min(200, dto.limit ?? 200));
+
+    const nowIso = new Date().toISOString();
+    const dhakaStamp = new Date(Date.now() + 6 * 3_600_000)
+      .toISOString()
+      .slice(0, 10)
+      .replace(/-/g, '');
+    const referenceId = `PICK-${dhakaStamp}-${String(orderRows.length).padStart(2, '0')}`;
+
+    if (orderRows.length === 0) {
+      return {
+        referenceId,
+        generatedAt: nowIso,
+        totalOrders: 0,
+        totalPieces: 0,
+        items: [],
+      };
+    }
+
+    const orderIds = orderRows.map((o) => o.id);
+    const orderNumMap = new Map(orderRows.map((o) => [o.id, o.orderNumber]));
+
+    const lineRows = await this.db
+      .select({
+        orderId: orderItems.orderId,
+        variantId: orderItems.variantId,
+        productName: orderItems.nameSnapshot,
+        size: orderItems.size,
+        colour: orderItems.colour,
+        qty: orderItems.qty,
+        sku: productVariants.sku,
+        stockQty: productVariants.stockQty,
+      })
+      .from(orderItems)
+      .leftJoin(productVariants, eq(orderItems.variantId, productVariants.id))
+      .where(inArray(orderItems.orderId, orderIds));
+
+    const grouped = new Map<
+      string,
+      {
+        sku: string;
+        productName: string;
+        variantLabel: string;
+        size: string;
+        colour: string;
+        totalQty: number;
+        currentStock: number;
+        orderNumberSet: Set<string>;
+      }
+    >();
+
+    let totalPieces = 0;
+    for (const row of lineRows) {
+      const sku = row.sku || `${row.variantId.slice(0, 8).toUpperCase()}`;
+      const key = `${sku}::${row.variantId}`;
+      const orderNum = orderNumMap.get(row.orderId);
+      totalPieces += row.qty;
+
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.totalQty += row.qty;
+        if (orderNum) existing.orderNumberSet.add(orderNum);
+      } else {
+        const orderNumberSet = new Set<string>();
+        if (orderNum) orderNumberSet.add(orderNum);
+        grouped.set(key, {
+          sku,
+          productName: row.productName,
+          variantLabel: `${row.size} / ${row.colour}`,
+          size: row.size,
+          colour: row.colour,
+          totalQty: row.qty,
+          currentStock: row.stockQty ?? 0,
+          orderNumberSet,
+        });
+      }
+    }
+
+    const items = Array.from(grouped.values())
+      .map((g) => {
+        const orderNumbers = Array.from(g.orderNumberSet).sort();
+        return {
+          sku: g.sku,
+          productName: g.productName,
+          variantLabel: g.variantLabel,
+          size: g.size,
+          colour: g.colour,
+          totalQty: g.totalQty,
+          currentStock: g.currentStock,
+          orderCount: orderNumbers.length,
+          orderNumbers,
+        };
+      })
+      .sort((a, b) => a.sku.localeCompare(b.sku));
+
+    return {
+      referenceId,
+      generatedAt: nowIso,
+      totalOrders: orderRows.length,
+      totalPieces,
+      items,
+    };
+  }
+
+  // ================= MANUAL / PHONE ORDER =================
+
+  async createManualOrder(dto: CreateManualOrderDto, adminId: string) {
+    let phoneNormalized: string;
+    try {
+      phoneNormalized = normalizeBdPhone(dto.customerPhone);
+    } catch {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Please enter a valid Bangladesh mobile number (01XXXXXXXXX).',
+        code: 'INVALID_PHONE',
+      });
+    }
+
+    const deliveryZone: DeliveryZone =
+      dto.city === 'Inside Dhaka' ? 'inside_dhaka' : 'outside_dhaka';
+
+    const qtyByVariant = new Map<string, number>();
+    for (const item of dto.items) {
+      qtyByVariant.set(
+        item.variantId,
+        (qtyByVariant.get(item.variantId) ?? 0) + item.qty,
+      );
+    }
+
+    const variantIds = Array.from(qtyByVariant.keys());
+    const variantRows = await this.db
+      .select({
+        variantId: productVariants.id,
+        size: productVariants.size,
+        colour: productVariants.colour,
+        priceOverride: productVariants.priceOverride,
+        stockQty: productVariants.stockQty,
+        productId: products.id,
+        productName: products.name,
+        basePrice: products.basePrice,
+        status: products.status,
+        deletedAt: products.deletedAt,
+      })
+      .from(productVariants)
+      .innerJoin(products, eq(productVariants.productId, products.id))
+      .where(inArray(productVariants.id, variantIds));
+
+    if (variantRows.length !== variantIds.length) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'One or more selected variants were not found.',
+        code: 'VARIANT_NOT_FOUND',
+      });
+    }
+
+    const productIds = Array.from(new Set(variantRows.map((v) => v.productId)));
+    const imageRows = await this.db
+      .select({
+        productId: productImages.productId,
+        url: productImages.url,
+      })
+      .from(productImages)
+      .where(inArray(productImages.productId, productIds))
+      .orderBy(desc(productImages.isPrimary), asc(productImages.sortOrder));
+    const imageMap = new Map<string, string>();
+    for (const img of imageRows) {
+      if (!imageMap.has(img.productId)) {
+        imageMap.set(img.productId, img.url);
+      }
+    }
+
+    let subtotal = 0;
+    const preparedItems = variantRows.map((v) => {
+      if (v.status !== 'active' || v.deletedAt) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `${v.productName} is not active.`,
+          code: 'PRODUCT_UNAVAILABLE',
+        });
+      }
+      const qty = qtyByVariant.get(v.variantId)!;
+      if (v.stockQty < qty) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: `Insufficient stock for ${v.productName} (${v.size}/${v.colour}).`,
+          code: 'INSUFFICIENT_STOCK',
+        });
+      }
+      const unitPrice = v.priceOverride ?? v.basePrice;
+      const lineTotal = unitPrice * qty;
+      subtotal += lineTotal;
+      return {
+        productId: v.productId,
+        variantId: v.variantId,
+        nameSnapshot: v.productName,
+        size: v.size,
+        colour: v.colour,
+        unitPrice,
+        qty,
+        lineTotal,
+        imageUrlSnapshot: imageMap.get(v.productId) ?? null,
+      };
+    });
+
+    if (dto.discountAmountPaisa > subtotal) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: 'Discount cannot exceed order subtotal.',
+        code: 'INVALID_DISCOUNT',
+      });
+    }
+
+    const publicSettings = await this.settingsService.getPublicSettings();
+    let deliveryCharge =
+      deliveryZone === 'inside_dhaka'
+        ? publicSettings.deliveryCharges.insideDhakaPaisa
+        : publicSettings.deliveryCharges.outsideDhakaPaisa;
+    if (
+      publicSettings.deliveryCharges.freeDeliveryThresholdPaisa !== null &&
+      subtotal >= publicSettings.deliveryCharges.freeDeliveryThresholdPaisa
+    ) {
+      deliveryCharge = 0;
+    }
+
+    const grandTotal = Math.max(
+      0,
+      subtotal + deliveryCharge - dto.discountAmountPaisa,
+    );
+    const paidAmount = Math.min(grandTotal, dto.paidAmountPaisa ?? 0);
+    const resolvedPaymentStatus =
+      dto.paymentStatus ??
+      (paidAmount >= grandTotal && grandTotal > 0 ? 'paid' : 'unpaid');
+    const codAmount =
+      resolvedPaymentStatus === 'paid' ? 0 : Math.max(0, grandTotal - paidAmount);
+
+    const now = new Date();
+    const createdOrderId = await this.db.transaction(async (tx) => {
+      for (const item of preparedItems) {
+        const [decremented] = await tx
+          .update(productVariants)
+          .set({
+            stockQty: sql`${productVariants.stockQty} - ${item.qty}`,
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(productVariants.id, item.variantId),
+              gte(productVariants.stockQty, item.qty),
+            ),
+          )
+          .returning({ id: productVariants.id });
+
+        if (!decremented) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: `Insufficient stock for ${item.nameSnapshot} (${item.size}/${item.colour}).`,
+            code: 'INSUFFICIENT_STOCK',
+          });
+        }
+      }
+
+      const [order] = await tx
+        .insert(orders)
+        .values({
+          customerId: null,
+          status: dto.status,
+          subtotal,
+          deliveryCharge,
+          discountTotal: dto.discountAmountPaisa,
+          grandTotal,
+          paymentMethod: dto.paymentMethod,
+          paymentStatus: resolvedPaymentStatus,
+          deliveryZone,
+          orderSource: dto.orderSource,
+          shippingSnapshot: {
+            recipientName: dto.customerName.trim(),
+            phone: phoneNormalized,
+            addressLine: dto.customerAddress.trim(),
+            area: '',
+            district: dto.city,
+            zone: deliveryZone,
+          },
+          codAmount,
+          confirmationCalledAt: dto.status === 'confirmed' ? now : null,
+          confirmationCalledBy: dto.status === 'confirmed' ? adminId : null,
+          confirmationNote: dto.note?.trim() || `Manual ${dto.orderSource} order`,
+          phoneNormalized,
+          riskScore: 0,
+          riskFlags: [],
+          needsReview: false,
+        })
+        .returning();
+
+      for (const item of preparedItems) {
+        await tx.insert(orderItems).values({
+          orderId: order.id,
+          ...item,
+        });
+
+        await tx.insert(stockMovements).values({
+          variantId: item.variantId,
+          delta: -item.qty,
+          reason: 'order',
+          refId: order.orderNumber,
+          adminId,
+          note: `Manual order (${dto.orderSource})`,
+        });
+      }
+
+      await tx.insert(payments).values({
+        orderId: order.id,
+        method: dto.paymentMethod,
+        amount: paidAmount > 0 ? paidAmount : grandTotal,
+        status: resolvedPaymentStatus,
+        verifiedBy: resolvedPaymentStatus === 'paid' ? adminId : null,
+        verifiedAt: resolvedPaymentStatus === 'paid' ? now : null,
+      });
+
+      await tx.insert(orderStatusHistory).values({
+        orderId: order.id,
+        fromStatus: null,
+        toStatus: dto.status,
+        actor: 'admin',
+        actorId: adminId,
+        note: `Created manually (${dto.orderSource})${dto.note ? ` · ${dto.note.trim()}` : ''}`,
+      });
+
+      return order.id;
+    });
+
+    return this.getAdminOrderById(createdOrderId);
+  }
+
+  // ================= EXCHANGE / RETURN NOTES =================
+
+  async listOrderExchanges(orderId: string) {
+    const [order] = await this.db
+      .select({ id: orders.id, orderNumber: orders.orderNumber })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const rows = await this.db
+      .select()
+      .from(exchangeNotes)
+      .where(eq(exchangeNotes.orderId, orderId))
+      .orderBy(desc(exchangeNotes.createdAt));
+
+    return rows.map((r) => ({
+      ...r,
+      orderNumber: order.orderNumber,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  }
+
+  async createExchangeNote(
+    orderId: string,
+    dto: CreateExchangeNoteDto,
+    adminId: string,
+  ) {
+    const [order] = await this.db
+      .select({ id: orders.id, orderNumber: orders.orderNumber })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const returnedValue = dto.returnedItems.reduce(
+      (sum, it) => sum + it.unitPrice * it.qty,
+      0,
+    );
+    const replacementValue = dto.replacementItems.reduce(
+      (sum, it) => sum + it.unitPrice * it.qty,
+      0,
+    );
+    const netDifference =
+      replacementValue -
+      returnedValue +
+      dto.extraDeliveryFee +
+      dto.adjustmentAmount;
+
+    const [created] = await this.db
+      .insert(exchangeNotes)
+      .values({
+        orderId,
+        type: dto.type,
+        reason: dto.reason,
+        returnedItems: dto.returnedItems,
+        replacementItems: dto.replacementItems,
+        extraDeliveryFee: dto.extraDeliveryFee,
+        adjustmentAmount: dto.adjustmentAmount,
+        netDifference,
+        status: 'open',
+        note: dto.note?.trim() || null,
+        createdBy: adminId,
+      })
+      .returning();
+
+    return {
+      ...created,
+      orderNumber: order.orderNumber,
+      createdAt: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt.toISOString(),
+    };
+  }
+
+  async updateExchangeNote(id: string, dto: UpdateExchangeNoteDto) {
+    const [updated] = await this.db
+      .update(exchangeNotes)
+      .set({
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.note !== undefined ? { note: dto.note.trim() || null } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(exchangeNotes.id, id))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Exchange note not found',
+        code: 'EXCHANGE_NOTE_NOT_FOUND',
+      });
+    }
+
+    return {
+      ...updated,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  }
+
+  // ================= REFUND VOUCHERS =================
+
+  async listOrderRefundVouchers(orderId: string) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        shippingSnapshot: orders.shippingSnapshot,
+        phoneNormalized: orders.phoneNormalized,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const rows = await this.db
+      .select()
+      .from(refundVouchers)
+      .where(eq(refundVouchers.orderId, orderId))
+      .orderBy(desc(refundVouchers.issuedAt));
+
+    return rows.map((r) => ({
+      ...r,
+      orderNumber: order.orderNumber,
+      recipientName: order.shippingSnapshot.recipientName,
+      recipientPhone: order.phoneNormalized,
+      issuedAt: r.issuedAt.toISOString(),
+    }));
+  }
+
+  async createRefundVoucher(
+    orderId: string,
+    dto: CreateRefundVoucherDto,
+    adminId: string,
+  ) {
+    const [order] = await this.db
+      .select({
+        id: orders.id,
+        orderNumber: orders.orderNumber,
+        shippingSnapshot: orders.shippingSnapshot,
+        phoneNormalized: orders.phoneNormalized,
+      })
+      .from(orders)
+      .where(eq(orders.id, orderId))
+      .limit(1);
+
+    if (!order) {
+      throw new NotFoundException({
+        statusCode: 404,
+        message: 'Order not found',
+        code: 'ORDER_NOT_FOUND',
+      });
+    }
+
+    const [created] = await this.db
+      .insert(refundVouchers)
+      .values({
+        orderId,
+        method: dto.method,
+        accountRef: dto.accountRef.trim(),
+        transactionId: dto.transactionId?.trim() || null,
+        amount: dto.amount,
+        reason: dto.reason.trim(),
+        note: dto.note?.trim() || null,
+        issuedBy: adminId,
+        status: 'issued',
+      })
+      .returning();
+
+    return {
+      ...created,
+      orderNumber: order.orderNumber,
+      recipientName: order.shippingSnapshot.recipientName,
+      recipientPhone: order.phoneNormalized,
+      issuedAt: created.issuedAt.toISOString(),
+    };
+  }
+
+  async listAllRefundVouchers(query: ListRefundVouchersQueryDto) {
+    const conditions = [];
+    if (query.q) {
+      const term = `%${query.q}%`;
+      conditions.push(
+        or(
+          ilike(refundVouchers.voucherNumber, term),
+          ilike(orders.orderNumber, term),
+          ilike(refundVouchers.accountRef, term),
+          ilike(refundVouchers.transactionId, term),
+        )!,
+      );
+    }
+
+    const whereClause = conditions.length ? and(...conditions) : undefined;
+
+    const [{ total }] = await this.db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(refundVouchers)
+      .innerJoin(orders, eq(refundVouchers.orderId, orders.id))
+      .where(whereClause);
+
+    const rows = await this.db
+      .select({
+        id: refundVouchers.id,
+        voucherNumber: refundVouchers.voucherNumber,
+        orderId: refundVouchers.orderId,
+        orderNumber: orders.orderNumber,
+        shippingSnapshot: orders.shippingSnapshot,
+        phoneNormalized: orders.phoneNormalized,
+        method: refundVouchers.method,
+        accountRef: refundVouchers.accountRef,
+        transactionId: refundVouchers.transactionId,
+        amount: refundVouchers.amount,
+        reason: refundVouchers.reason,
+        note: refundVouchers.note,
+        issuedBy: refundVouchers.issuedBy,
+        issuedAt: refundVouchers.issuedAt,
+        status: refundVouchers.status,
+      })
+      .from(refundVouchers)
+      .innerJoin(orders, eq(refundVouchers.orderId, orders.id))
+      .where(whereClause)
+      .orderBy(desc(refundVouchers.issuedAt))
+      .limit(query.limit)
+      .offset((query.page - 1) * query.limit);
+
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        voucherNumber: r.voucherNumber,
+        orderId: r.orderId,
+        orderNumber: r.orderNumber,
+        recipientName: r.shippingSnapshot.recipientName,
+        recipientPhone: r.phoneNormalized,
+        method: r.method,
+        accountRef: r.accountRef,
+        transactionId: r.transactionId,
+        amount: r.amount,
+        reason: r.reason,
+        note: r.note,
+        issuedBy: r.issuedBy,
+        issuedAt: r.issuedAt.toISOString(),
+        status: r.status,
+      })),
+      meta: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
   }
 }

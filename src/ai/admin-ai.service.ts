@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import {
   formatBdtPaisa,
+  normalizeDeliveryZone,
   type AdminAiBriefingDto,
   type AdminAiProductCopyDto,
   type AdminAiRestockDto,
@@ -385,14 +386,16 @@ Write 1 concise, practical verification instruction (max 2 sentences) for the Dh
         ),
       this.db
         .select({
+          zone: orders.deliveryZone,
           city: sql<string>`coalesce(nullif(trim(${orders.shippingSnapshot}->>'district'), ''), 'Dhaka')`,
           count: sql<number>`count(*)::int`,
         })
         .from(orders)
         .where(gte(orders.createdAt, d7Start))
-        .groupBy(sql`coalesce(nullif(trim(${orders.shippingSnapshot}->>'district'), ''), 'Dhaka')`)
-        .orderBy(desc(sql`count(*)`))
-        .limit(1),
+        .groupBy(
+          orders.deliveryZone,
+          sql`coalesce(nullif(trim(${orders.shippingSnapshot}->>'district'), ''), 'Dhaka')`,
+        ),
       this.db
         .select({
           name: orderItems.nameSnapshot,
@@ -411,6 +414,22 @@ Write 1 concise, practical verification instruction (max 2 sentences) for the Dh
         ? Number((((win7d?.returnedCount ?? 0) / win7d.total) * 100).toFixed(1))
         : 0;
 
+    let inside7d = 0;
+    let outside7d = 0;
+    for (const row of topCityRows) {
+      if (normalizeDeliveryZone(row.zone, row.city) === 'Inside Dhaka') {
+        inside7d += row.count;
+      } else {
+        outside7d += row.count;
+      }
+    }
+    const topHub =
+      inside7d === 0 && outside7d === 0
+        ? null
+        : inside7d >= outside7d
+          ? 'Inside Dhaka'
+          : 'Outside Dhaka';
+
     const metrics = {
       orders24h: win24h?.orderCount ?? 0,
       revenue24hPaisa: win24h?.revenuePaisa ?? 0,
@@ -420,7 +439,7 @@ Write 1 concise, practical verification instruction (max 2 sentences) for the Dh
       highRiskPending: openStats?.highRiskPending ?? 0,
       lowStockCount: lowStockRow?.count ?? 0,
       returnRate7dPct,
-      topCity: topCityRows[0]?.city ?? null,
+      topCity: topHub,
     };
 
     const topProduct = topProductRows[0];

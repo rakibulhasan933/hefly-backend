@@ -131,6 +131,18 @@ async function seedCoreDefaults() {
       },
     },
     {
+      key: 'brand',
+      value: {
+        siteName: 'HeFly',
+        siteTagline: 'Everyday Menswear Built Right.',
+        headerLogoUrl: null,
+        footerLogoUrl: null,
+        faviconUrl: null,
+        ogImageUrl: null,
+        announcementText: '',
+      },
+    },
+    {
       key: 'marketing',
       value: {
         gtmContainerId: '',

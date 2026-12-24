@@ -36,8 +36,61 @@ export type AdminRole = (typeof ADMIN_ROLES)[number];
 export const PRODUCT_STATUSES = ['draft', 'active', 'archived'] as const;
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
 
-export const REVIEW_STATUSES = ['pending', 'approved', 'rejected'] as const;
+export const REVIEW_STATUSES = [
+  'pending',
+  'approved',
+  'rejected',
+  'published',
+  'hidden',
+] as const;
 export type ReviewStatus = (typeof REVIEW_STATUSES)[number];
+
+export const REVIEW_SOURCES = [
+  'website',
+  'facebook',
+  'instagram',
+  'whatsapp',
+  'store',
+] as const;
+export type ReviewSource = (typeof REVIEW_SOURCES)[number];
+
+export const ORDER_SOURCES = [
+  'website',
+  'facebook',
+  'whatsapp',
+  'instagram',
+  'phone',
+  'walkin',
+] as const;
+export type OrderSource = (typeof ORDER_SOURCES)[number];
+
+export const EXCHANGE_NOTE_STATUSES = [
+  'open',
+  'in_transit',
+  'completed',
+  'cancelled',
+] as const;
+export type ExchangeNoteStatus = (typeof EXCHANGE_NOTE_STATUSES)[number];
+
+export const REFUND_VOUCHER_METHODS = [
+  'bkash',
+  'nagad',
+  'rocket',
+  'bank',
+  'cash',
+] as const;
+export type RefundVoucherMethod = (typeof REFUND_VOUCHER_METHODS)[number];
+
+export const REFUND_VOUCHER_STATUSES = ['issued', 'void'] as const;
+export type RefundVoucherStatus = (typeof REFUND_VOUCHER_STATUSES)[number];
+
+export const PURCHASE_ORDER_STATUSES = [
+  'draft',
+  'sent',
+  'received',
+  'cancelled',
+] as const;
+export type PurchaseOrderStatus = (typeof PURCHASE_ORDER_STATUSES)[number];
 
 export const RETURN_TYPES = ['return', 'exchange'] as const;
 export type ReturnType = (typeof RETURN_TYPES)[number];
@@ -176,7 +229,20 @@ export function isValidBdPhone(input: string): boolean {
 /** Format integer paisa (৳1 = 100 paisa) into BDT display string (e.g. ৳1,290). */
 export function formatBdtPaisa(paisa: number): string {
   const taka = Math.round(paisa / 100);
-  return `৳${taka.toLocaleString('en-US')}`;
+  return `৳${new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(taka)}`;
+}
+
+/** Read-only delivery zone normalizer for analytics, reports, and AI insights. */
+export function normalizeDeliveryZone(
+  deliveryZone?: string | null,
+  district?: string | null,
+): 'Inside Dhaka' | 'Outside Dhaka' {
+  if (deliveryZone === 'inside_dhaka') return 'Inside Dhaka';
+  if (deliveryZone === 'outside_dhaka') return 'Outside Dhaka';
+  const norm = (district ?? '').trim().toLowerCase();
+  return norm === 'inside dhaka' || norm === 'dhaka' || norm === 'dhaka city'
+    ? 'Inside Dhaka'
+    : 'Outside Dhaka';
 }
 
 export const apiErrorSchema = z.object({
@@ -238,6 +304,25 @@ export const publicSettingsSchema = z.object({
   }),
   turnstileEnabled: z.boolean(),
   aiAssistantEnabled: z.boolean().default(true),
+  brand: z
+    .object({
+      siteName: z.string().default('HeFly'),
+      siteTagline: z.string().default('Everyday Menswear Built Right.'),
+      headerLogoUrl: z.string().nullable().default(null),
+      footerLogoUrl: z.string().nullable().default(null),
+      faviconUrl: z.string().nullable().default(null),
+      ogImageUrl: z.string().nullable().default(null),
+      announcementText: z.string().default(''),
+    })
+    .default({
+      siteName: 'HeFly',
+      siteTagline: 'Everyday Menswear Built Right.',
+      headerLogoUrl: null,
+      footerLogoUrl: null,
+      faviconUrl: null,
+      ogImageUrl: null,
+      announcementText: '',
+    }),
   tracking: z
     .object({
       gtmContainerId: z.string(),
@@ -339,6 +424,11 @@ export const homeContentResponseSchema = z.object({
       rating: z.number().int().min(1).max(5),
       text: z.string(),
       isVerifiedPurchase: z.boolean(),
+      source: z.enum(REVIEW_SOURCES).optional(),
+      customerCity: z.string().nullable().optional(),
+      imageUrls: z.array(z.string()).optional(),
+      isPinned: z.boolean().optional(),
+      reviewedAt: z.string().optional(),
       product: z.object({
         id: z.string().uuid(),
         name: z.string(),
@@ -361,6 +451,7 @@ export const orderItemSnapshotSchema = z.object({
   nameSnapshot: z.string(),
   size: z.string(),
   colour: z.string(),
+  sku: z.string().nullable().optional(),
   unitPrice: z.number().int().nonnegative(),
   qty: z.number().int().positive(),
   lineTotal: z.number().int().nonnegative(),
@@ -414,6 +505,11 @@ export const trackOrderResponseSchema = z.object({
   status: z.enum(ORDER_STATUSES),
   paymentMethod: z.enum(PAYMENT_METHODS),
   paymentStatus: z.enum(PAYMENT_STATUSES),
+  deliveryZone: z.enum(DELIVERY_ZONES).optional(),
+  shippingName: z.string().optional(),
+  maskedPhone: z.string().optional(),
+  shippingAddress: z.string().optional(),
+  receiptToken: z.string().optional(),
   subtotal: z.number().int().nonnegative(),
   deliveryCharge: z.number().int().nonnegative(),
   discountTotal: z.number().int().nonnegative(),
@@ -572,7 +668,16 @@ export const cartLeadCaptureSchema = z.object({
 });
 export type CartLeadCaptureDto = z.infer<typeof cartLeadCaptureSchema>;
 
-export const ANALYTICS_RANGES = ['7d', '30d', '90d'] as const;
+export const ANALYTICS_RANGES = [
+  '7d',
+  '30d',
+  '90d',
+  'this_month',
+  'last_month',
+  'month',
+  'year',
+  'custom',
+] as const;
 export type AnalyticsRange = (typeof ANALYTICS_RANGES)[number];
 
 export interface AnalyticsKpiSummary {
@@ -675,12 +780,27 @@ export interface AnalyticsCampaignPoint {
   deliveryRatePct: number;
 }
 
+export interface AnalyticsMonthlySeriesPoint {
+  month: string;
+  label: string;
+  orderedAmountPaisa: number;
+  deliveredAmountPaisa: number;
+  returnedAmountPaisa: number;
+  orderCount: number;
+  deliveredCount: number;
+}
+
 export interface AdminAnalyticsOverviewDto {
   range: AnalyticsRange;
+  periodLabel: string;
+  comparisonLabel: string;
+  month?: string;
+  year: number;
   from: string;
   to: string;
   kpis: AnalyticsKpiSummary;
   dailySeries: AnalyticsDailySeriesPoint[];
+  monthlySeries: AnalyticsMonthlySeriesPoint[];
   pipeline: AnalyticsPipelinePoint[];
   couriers: AnalyticsCourierPoint[];
   cities: AnalyticsCityPoint[];
@@ -763,4 +883,356 @@ export interface AdminAiProductCopyDto {
   instagramAdEn: string;
   facebookAdBn?: string;
   aiPowered: boolean;
+}
+
+export interface AdminMonthlyReportDto {
+  month: string;
+  from: string;
+  to: string;
+  generatedAt: string;
+  salesSummary: {
+    totalOrders: number;
+    nonCancelledOrders: number;
+    cancelledOrders: number;
+    deliveredOrders: number;
+    grossOrderValuePaisa: number;
+    subtotalPaisa: number;
+    deliveryChargePaisa: number;
+    discountTotalPaisa: number;
+    deliveredRevenuePaisa: number;
+    codOrdersCount: number;
+    codAmountPaisa: number;
+    bkashOrdersCount: number;
+    bkashAmountPaisa: number;
+    insideDhakaCount: number;
+    outsideDhakaCount: number;
+  };
+  dailyRows: Array<{
+    date: string;
+    orderCount: number;
+    subtotalPaisa: number;
+    deliveryChargePaisa: number;
+    discountTotalPaisa: number;
+    grandTotalPaisa: number;
+    deliveredCount: number;
+    deliveredRevenuePaisa: number;
+  }>;
+  courierSummary: AnalyticsCourierPoint[];
+  topProducts: Array<{
+    productId: string;
+    productName: string;
+    unitsSold: number;
+    revenuePaisa: number;
+  }>;
+  restockList: AdminAiRestockItemDto[];
+}
+
+export interface AdminPickListItemDto {
+  sku: string;
+  productName: string;
+  variantLabel: string;
+  size: string;
+  colour: string;
+  totalQty: number;
+  currentStock: number;
+  orderCount: number;
+  orderNumbers: string[];
+}
+
+export interface AdminPickListResponseDto {
+  referenceId: string;
+  generatedAt: string;
+  totalOrders: number;
+  totalPieces: number;
+  items: AdminPickListItemDto[];
+}
+
+export interface ExchangeNoteItemDto {
+  sku?: string | null;
+  productName: string;
+  variantLabel: string;
+  qty: number;
+  unitPrice: number;
+}
+
+export interface AdminExchangeNoteDto {
+  id: string;
+  noteNumber: string;
+  orderId: string;
+  orderNumber?: string;
+  type: ReturnType;
+  reason: string;
+  returnedItems: ExchangeNoteItemDto[];
+  replacementItems: ExchangeNoteItemDto[];
+  extraDeliveryFee: number;
+  adjustmentAmount: number;
+  netDifference: number;
+  status: ExchangeNoteStatus;
+  note: string | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminRefundVoucherDto {
+  id: string;
+  voucherNumber: string;
+  orderId: string;
+  orderNumber?: string;
+  recipientName?: string;
+  recipientPhone?: string;
+  method: RefundVoucherMethod;
+  accountRef: string;
+  transactionId: string | null;
+  amount: number;
+  reason: string;
+  note: string | null;
+  issuedBy: string | null;
+  issuedAt: string;
+  status: RefundVoucherStatus;
+}
+
+export interface PurchaseOrderItemDto {
+  variantId?: string | null;
+  sku: string;
+  productName: string;
+  variantLabel: string;
+  size: string;
+  qty: number;
+  unitCost: number;
+  lineTotal: number;
+}
+
+export interface AdminPurchaseOrderDto {
+  id: string;
+  poNumber: string;
+  supplierName: string;
+  supplierPhone: string | null;
+  supplierAddress: string | null;
+  expectedDate: string | null;
+  items: PurchaseOrderItemDto[];
+  subtotal: number;
+  shippingCost: number;
+  grandTotal: number;
+  terms: string | null;
+  note: string | null;
+  status: PurchaseOrderStatus;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminCourierReconciliationRowDto {
+  orderId: string;
+  orderNumber: string;
+  trackingCode: string | null;
+  courierName: string;
+  customerName: string;
+  phone: string;
+  city: string;
+  deliveryZone: DeliveryZone;
+  deliveredAt: string | null;
+  createdAt: string;
+  codAmountPaisa: number;
+  grandTotalPaisa: number;
+  orderStatus: OrderStatus;
+}
+
+export interface AdminCourierReconciliationDto {
+  courier: string;
+  from: string;
+  to: string;
+  generatedAt: string;
+  rows: AdminCourierReconciliationRowDto[];
+  totals: {
+    parcelCount: number;
+    deliveredCount: number;
+    totalCodPaisa: number;
+    totalOrderValuePaisa: number;
+  };
+}
+
+export interface AdminInventoryValuationItemDto {
+  variantId: string;
+  productId: string;
+  sku: string;
+  productName: string;
+  categoryId: string;
+  categoryName: string;
+  variantLabel: string;
+  size: string;
+  colour: string;
+  currentStock: number;
+  lowStockThreshold: number;
+  soldLast30d: number;
+  soldInWindow: number;
+  daysSinceLastSale: number | null;
+  status: 'dead' | 'slow' | 'healthy' | 'low_stock' | 'out_of_stock';
+  unitSellingPricePaisa: number;
+  unitCostPricePaisa: number | null;
+  stockValuePaisa: number;
+}
+
+export interface AdminInventoryValuationDto {
+  deadDays: number;
+  basis: 'retail_price';
+  generatedAt: string;
+  summary: {
+    totalSkus: number;
+    totalUnits: number;
+    deadStockSkus: number;
+    deadStockUnits: number;
+    deadStockValuePaisa: number;
+    totalRetailValuePaisa: number;
+  };
+  items: AdminInventoryValuationItemDto[];
+}
+
+export interface AdminAiDigestDto {
+  aiPowered: boolean;
+  periodLabel: string;
+  generatedAt: string;
+  headline: string;
+  highlights: string[];
+  warnings: string[];
+  recommendedActions: string[];
+  kpis: {
+    ordersCount: number;
+    revenuePaisa: number;
+    deliveredRevenuePaisa: number;
+    pendingDispatch: number;
+    highRiskPending: number;
+    lowStockCount: number;
+    returnRatePct: number;
+  };
+  flaggedOrders: Array<{
+    id: string;
+    orderNumber: string;
+    customerName: string;
+    phone: string;
+    status: OrderStatus;
+    riskScore: number;
+    riskFlags: string[];
+    grandTotalPaisa: number;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminCustomerHistorySummaryDto {
+  totalOrders: number;
+  deliveredCount: number;
+  returnedCount: number;
+  cancelledCount: number;
+  badge: 'repeat_vip' | 'verify_call' | 'high_return_risk' | 'first_time';
+  badgeLabel: string;
+  internalNote: string;
+}
+
+export interface AdminAiInventoryBriefDto {
+  aiPowered: boolean;
+  cached: boolean;
+  generatedAt: string;
+  language: 'en' | 'bn';
+  deadDays: number;
+  stats: {
+    totalSkus: number;
+    totalUnits: number;
+    totalRetailValuePaisa: number;
+    deadStockSkus: number;
+    deadStockUnits: number;
+    deadStockValuePaisa: number;
+    deadCapitalPct: number;
+    healthyCapitalPct: number;
+    slowCapitalPct: number;
+  };
+  executiveSummary: string;
+  clearancePlaybook: Array<{
+    productName: string;
+    sku?: string;
+    deadUnits: number;
+    deadValuePaisa: number;
+    suggestedDiscountBand: string;
+    bundleIdea?: string;
+    rationale: string;
+  }>;
+  restockAlerts: Array<{
+    productName: string;
+    sku: string;
+    currentStock: number;
+    sold30d: number;
+    daysOfCover: number | null;
+    suggestedReorderQty: number;
+    rationale: string;
+  }>;
+  topThreeActions: string[];
+}
+
+export interface AdminAiClearanceCopyDto {
+  aiPowered: boolean;
+  generatedAt: string;
+  tone: 'en' | 'bn' | 'banglish';
+  discountPct: number;
+  items: Array<{
+    productName: string;
+    sku: string;
+    variantLabel: string;
+    originalPricePaisa: number;
+    discountedPricePaisa: number;
+  }>;
+  headline: string;
+  facebookCopy: string;
+  instagramCopy: string;
+}
+
+export interface AdminAiMonthlyAnalysisDto {
+  aiPowered: boolean;
+  cached: boolean;
+  generatedAt: string;
+  month: string;
+  language: 'en' | 'bn';
+  takeawayHeadline: string;
+  momShiftSummary: string;
+  zoneVarianceNote: string;
+  courierInsight: string;
+  nextMonthActions: string[];
+  deterministicMetrics: {
+    month: string;
+    prevMonth: string;
+    revenuePaisa: number;
+    prevRevenuePaisa: number;
+    revenueDeltaPct: number;
+    deliveryRatePct: number;
+    prevDeliveryRatePct: number;
+    insideDhakaOrders: number;
+    insideDhakaReturnPct: number;
+    outsideDhakaOrders: number;
+    outsideDhakaReturnPct: number;
+  };
+}
+
+export interface AdminAiPoGuardDto {
+  aiPowered: boolean;
+  generatedAt: string;
+  flaggedCount: number;
+  overallNote: string;
+  warnings: Array<{
+    sku: string;
+    productName: string;
+    variantLabel: string;
+    requestedQty: number;
+    currentStock: number;
+    sold30d: number;
+    severity: 'warn' | 'critical';
+    reason: string;
+  }>;
+}
+
+export interface AdminAiReportAskDto {
+  aiPowered: boolean;
+  cached: boolean;
+  generatedAt: string;
+  reportType: 'inventory_valuation' | 'monthly_sales';
+  question: string;
+  answer: string;
+  deterministicMathSummary: string | null;
 }

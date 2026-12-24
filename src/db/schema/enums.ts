@@ -61,6 +61,52 @@ export const reviewStatusEnum = pgEnum('review_status', [
   'pending',
   'approved',
   'rejected',
+  'published',
+  'hidden',
+]);
+
+export const reviewSourceEnum = pgEnum('review_source', [
+  'website',
+  'facebook',
+  'instagram',
+  'whatsapp',
+  'store',
+]);
+
+export const orderSourceEnum = pgEnum('order_source', [
+  'website',
+  'facebook',
+  'whatsapp',
+  'instagram',
+  'phone',
+  'walkin',
+]);
+
+export const exchangeNoteStatusEnum = pgEnum('exchange_note_status', [
+  'open',
+  'in_transit',
+  'completed',
+  'cancelled',
+]);
+
+export const refundVoucherMethodEnum = pgEnum('refund_voucher_method', [
+  'bkash',
+  'nagad',
+  'rocket',
+  'bank',
+  'cash',
+]);
+
+export const refundVoucherStatusEnum = pgEnum('refund_voucher_status', [
+  'issued',
+  'void',
+]);
+
+export const purchaseOrderStatusEnum = pgEnum('purchase_order_status', [
+  'draft',
+  'sent',
+  'received',
+  'cancelled',
 ]);
 
 export const returnTypeEnum = pgEnum('return_type', ['return', 'exchange']);

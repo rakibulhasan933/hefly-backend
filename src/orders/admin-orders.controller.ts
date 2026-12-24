@@ -23,13 +23,23 @@ import {
   adminOrdersQuerySchema,
   assignCourierSchema,
   confirmCallSchema,
+  createExchangeNoteSchema,
+  createManualOrderSchema,
+  createRefundVoucherSchema,
   markFakeSchema,
+  pickListOrdersSchema,
+  printBatchOrdersSchema,
   updateOrderStatusSchema,
   verifyBkashSchema,
   type AdminOrdersQueryDto,
   type AssignCourierDto,
   type ConfirmCallDto,
+  type CreateExchangeNoteDto,
+  type CreateManualOrderDto,
+  type CreateRefundVoucherDto,
   type MarkFakeDto,
+  type PickListOrdersDto,
+  type PrintBatchOrdersDto,
   type UpdateOrderStatusDto,
   type VerifyBkashDto,
 } from './orders.schemas.js';
@@ -58,6 +68,33 @@ export class AdminOrdersController {
   @HttpCode(200)
   expirePending() {
     return this.abuseService.expireUnconfirmedOrders();
+  }
+
+  @Post('print-batch')
+  @HttpCode(200)
+  printBatch(
+    @Body(new ZodValidationPipe(printBatchOrdersSchema))
+    body: PrintBatchOrdersDto,
+  ) {
+    return this.ordersService.getOrdersPrintBatch(body);
+  }
+
+  @Post('pick-list')
+  @HttpCode(200)
+  pickList(
+    @Body(new ZodValidationPipe(pickListOrdersSchema))
+    body: PickListOrdersDto,
+  ) {
+    return this.ordersService.getOrdersPickList(body);
+  }
+
+  @Post('manual')
+  createManualOrder(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createManualOrderSchema))
+    body: CreateManualOrderDto,
+  ) {
+    return this.ordersService.createManualOrder(body, user.id);
   }
 
   @Get(':id')
@@ -122,5 +159,37 @@ export class AdminOrdersController {
     @Body(new ZodValidationPipe(assignCourierSchema)) body: AssignCourierDto,
   ) {
     return this.ordersService.assignCourier(id, body, user.id);
+  }
+
+  @Get(':id/exchanges')
+  listExchanges(@Param('id', new ZodValidationPipe(uuidSchema)) id: string) {
+    return this.ordersService.listOrderExchanges(id);
+  }
+
+  @Post(':id/exchanges')
+  createExchange(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createExchangeNoteSchema))
+    body: CreateExchangeNoteDto,
+  ) {
+    return this.ordersService.createExchangeNote(id, body, user.id);
+  }
+
+  @Get(':id/refund-vouchers')
+  listRefundVouchers(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+  ) {
+    return this.ordersService.listOrderRefundVouchers(id);
+  }
+
+  @Post(':id/refund-vouchers')
+  createRefundVoucher(
+    @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(createRefundVoucherSchema))
+    body: CreateRefundVoucherDto,
+  ) {
+    return this.ordersService.createRefundVoucher(id, body, user.id);
   }
 }

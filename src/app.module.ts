@@ -1,7 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
-import { createObserveModule } from '@nestjs/observe';
 import { ScheduleModule } from '@nestjs/schedule';
 import { AbuseModule } from './abuse/abuse.module.js';
 import { AiModule } from './ai/ai.module.js';
@@ -30,16 +29,8 @@ import { ReviewsModule } from './reviews/reviews.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { UploadsModule } from './uploads/uploads.module.js';
 
-export const { ObserveModule, ObserveInstrument } = createObserveModule();
-
 @Module({
   imports: [
-    ObserveModule.forRoot({
-      enabled: process.env.NODE_ENV === 'production',
-      appKey: process.env.OBSERVE_APP_KEY ?? '',
-      appSecret: process.env.OBSERVE_APP_SECRET ?? '',
-      serviceId: 'backend',
-    }),
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: ['.env'],

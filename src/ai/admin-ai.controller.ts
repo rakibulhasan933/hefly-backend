@@ -41,6 +41,15 @@ export class AdminAiController {
   constructor(private readonly adminAiService: AdminAiService) {}
 
   @RequireAdminRoles('owner', 'manager', 'staff')
+  @Post('order-risk/batch')
+  @HttpCode(200)
+  scoreOrderRiskBatch(
+    @Body(new ZodValidationPipe(orderRiskBatchSchema)) body: OrderRiskBatchDto,
+  ) {
+    return this.adminAiService.scoreOrdersBatch(body.orderIds);
+  }
+
+  @RequireAdminRoles('owner', 'manager', 'staff')
   @Get('order-risk/:id')
   getOrderRisk(@Param('id', new ZodValidationPipe(uuidSchema)) id: string) {
     return this.adminAiService.scoreOrderRisk(id, false);
@@ -53,15 +62,6 @@ export class AdminAiController {
     @Param('id', new ZodValidationPipe(uuidSchema)) id: string,
   ) {
     return this.adminAiService.scoreOrderRisk(id, true);
-  }
-
-  @RequireAdminRoles('owner', 'manager', 'staff')
-  @Post('order-risk/batch')
-  @HttpCode(200)
-  scoreOrderRiskBatch(
-    @Body(new ZodValidationPipe(orderRiskBatchSchema)) body: OrderRiskBatchDto,
-  ) {
-    return this.adminAiService.scoreOrdersBatch(body.orderIds);
   }
 
   @RequireAdminRoles('owner', 'manager')

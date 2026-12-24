@@ -5,7 +5,7 @@ import type { LanguageModel } from 'ai';
 import type { AppEnv } from '../config/env.js';
 
 export type ResolvedAiProvider = {
-  provider: 'google' | 'openai';
+  provider: 'google' | 'openai' | 'gateway';
   modelName: string;
   model: LanguageModel;
 };
@@ -34,6 +34,12 @@ export function resolveAdminAiModel(
     infer: true,
   });
   const openaiKey = config.get('OPENAI_API_KEY', { infer: true });
+  const gatewayKey = config.get('AI_GATEWAY_API_KEY', { infer: true });
+  const gatewayModel = config.get('AI_MODEL', { infer: true });
+  const gatewayBaseUrl = (
+    config.get('AI_GATEWAY_BASE_URL', { infer: true }) ||
+    'https://ai-gateway.vercel.sh/v1'
+  ).replace(/\/+$/, '');
 
   const buildGoogle = (): ResolvedAiProvider | null => {
     if (!googleKey) return null;
@@ -57,8 +63,22 @@ export function resolveAdminAiModel(
     };
   };
 
+  const buildGateway = (): ResolvedAiProvider | null => {
+    if (!gatewayKey) return null;
+    const modelName = gatewayModel || 'nvidia/nemotron-3.5-lightning-free';
+    const gateway = createOpenAI({
+      apiKey: gatewayKey,
+      baseURL: gatewayBaseUrl,
+    });
+    return {
+      provider: 'gateway',
+      modelName,
+      model: gateway.chat(modelName),
+    };
+  };
+
   if (preferred === 'openai') {
-    return buildOpenAi() ?? buildGoogle();
+    return buildOpenAi() ?? buildGoogle() ?? buildGateway();
   }
-  return buildGoogle() ?? buildOpenAi();
+  return buildGoogle() ?? buildOpenAi() ?? buildGateway();
 }
